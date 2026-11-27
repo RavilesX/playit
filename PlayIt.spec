@@ -95,5 +95,10 @@ if _IS_MAC:
             'CFBundleDisplayName': 'PlayIt',
             'CFBundleShortVersionString': _VERSION,
             'NSHighResolutionCapable': True,
+            # Sin esta clave, macOS entrega silencio (o mata la app) al abrir la entrada
+            # externa (audio_input.py): es el texto del aviso de permiso de micrófono.
+            'NSMicrophoneUsageDescription':
+                'PlayIt usa la entrada de audio para que escuches tu micrófono o '
+                'instrumento mezclado con la canción.',
         },
     )

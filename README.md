@@ -56,6 +56,7 @@ PlayIt es un reproductor de audio de escritorio que separa canciones en cuatro p
 - **Acordes**: detecta los acordes (tríadas y séptimas) y la tonalidad de cada canción a partir de las pistas separadas (bajo + otros) y los muestra en un carrusel arriba de las letras —anterior, actual y siguiente, con el **diagrama de guitarra** del acorde que suena—, sincronizado con el audio. Notación americana (C, Am) o latina (Do, Lam).
 - **Auto-unmute**: reactiva la voz con fundido en las secciones sin letra (modo karaoke inteligente).
 - **Visualizador de audio** tipo CAVA renderizado en NumPy.
+- **Entrada externa**: escuchá tu micrófono o instrumento (por una interfaz USB o la entrada de la PC) mezclado con la canción, con baja latencia, para tocar o cantar encima.
 - **Modo remoto**: controlá la reproducción y el mezclador de pistas desde el teléfono con [PlayIt Mobile](https://github.com/RavilesX/playit_mobile) por Wi-Fi (emparejamiento por QR, sin salir de la red local).
 - **Playlists** `.mlst` con ordenamiento por artista/título y modo aleatorio.
 - **Información del archivo original**: metadata (artista, álbum, año, género, formato, kbps) guardada al separar y consultable desde la playlist.
@@ -78,6 +79,24 @@ Detalles que conviene saber:
 - **Sin cifrado**: el código viaja en claro por la red local. En una red doméstica o de sala de ensayo es aceptable —lo peor que puede pasar es que alguien te cambie la canción—; en una red pública, conviene generar un código nuevo al terminar.
 - Windows puede pedir permiso de firewall dos veces (TCP y UDP): hay que permitirlo en **redes privadas**.
 - **A la espera del teléfono**: desde la v2.2.0 el escritorio expone el control completo de la **cola de reproducción** por API (agregar, quitar, reordenar y tags); la pantalla que lo usa todavía no llega a PlayIt Mobile.
+
+### Entrada externa (micrófono o instrumento)
+
+Para tocar o cantar encima de la canción: PlayIt mezcla en vivo lo que entra por la interfaz de audio (o la entrada de la PC) con las pistas que tengas activas.
+
+1. **Opciones → Entrada externa → Configurar…**
+2. Elegí el dispositivo y los canales: **Entrada N (mono)** para un mic o una guitarra, **Entradas 1+2 (estéreo)** para un teclado o pedalera estéreo, o **Entradas 1+2 (mono, suma)** para mic y guitarra a la vez. El medidor muestra la señal de cada canal; si se pone **rojo**, la interfaz satura: bajá la ganancia en la perilla de la interfaz.
+3. Marcá **Escuchar entrada**, o usá **Alt+5** (también en pantalla completa).
+
+Detalles que conviene saber:
+
+- **Usá audífonos.** Con bocinas, un micrófono se acopla. Por eso la entrada arranca siempre apagada.
+- **Perilla Mixer / Direct Monitor de la interfaz**: llevala hacia la computadora (USB / Playback / VSL) para oír solo la mezcla de PlayIt. Hacia Input oís la entrada directo por hardware, sin ningún retraso.
+- **Latencia**: unos 12 ms de ida y vuelta medidos en Linux. Si oís clics, subí el **tamaño de bloque** en el mismo diálogo (más grande = algo más de retraso, más estable). Por Bluetooth (150-300 ms) no se puede tocar en vivo.
+- **Linux (PipeWire)**: la entrada se elige en la configuración de sonido del sistema, igual que la salida; el diálogo muestra cuál está activa y cuántos canales tiene.
+- **macOS**: la primera vez pide permiso de micrófono (Configuración del Sistema → Privacidad y seguridad → Micrófono).
+- **Windows**: Configuración → Privacidad → Micrófono tiene que permitir el acceso a las apps de escritorio, o llega silencio.
+- **No graba**: solo escucha. La entrada se ve en el visualizador, pero no se guarda en ningún archivo.
 
 ## Sistemas soportados
 
@@ -258,6 +277,7 @@ PlayIt is a desktop audio player that splits songs into four independent stems (
 - **Chords**: detects each song's chords (triads and sevenths) and key from the separated stems (bass + other) and shows them in a carousel above the lyrics —previous, current and next, with a **guitar diagram** of the chord being played—, synced to the audio. American (C, Am) or Latin (Do, Lam) notation.
 - **Auto-unmute**: fades vocals back in during sections without lyrics (smart karaoke mode).
 - **CAVA-style audio visualizer** rendered in NumPy.
+- **External input**: hear your microphone or instrument (through a USB interface or the computer's input) mixed with the song, at low latency, to play or sing along.
 - **Remote mode**: control playback and the stem mixer from your phone with [PlayIt Mobile](https://github.com/RavilesX/playit_mobile) over Wi-Fi (QR pairing, never leaves the local network).
 - **`.mlst` playlists** with artist/title sorting and a random mode.
 - **Source file info**: metadata (artist, album, year, genre, format, kbps) saved at split time and viewable from the playlist.
@@ -280,6 +300,24 @@ Worth knowing:
 - **No encryption**: the code travels in the clear over the local network. Fine at home or in a rehearsal room —worst case someone skips your song—; on a public network, generate a new code when you're done.
 - Windows may ask for firewall permission twice (TCP and UDP); allow it on **private networks**.
 - **Waiting on the phone**: as of v2.2.0 the desktop exposes full **playback queue** control over the API (add, remove, reorder, tags); the screen that uses it hasn't shipped in PlayIt Mobile yet.
+
+### External input (microphone or instrument)
+
+To play or sing along: PlayIt mixes, live, whatever comes in through your audio interface (or the computer's input) with the stems you have active.
+
+1. **Opciones → Entrada externa → Configurar…** ("Options → External input → Configure…" in an English UI)
+2. Pick the device and channels: **Input N (mono)** for a mic or a guitar, **Inputs 1+2 (stereo)** for a stereo keyboard or pedalboard, or **Inputs 1+2 (mono, summed)** for mic and guitar together. The meter shows each channel's signal; if it turns **red**, the interface is clipping: lower the gain knob on the interface.
+3. Check **Monitor input**, or press **Alt+5** (works in fullscreen too).
+
+Worth knowing:
+
+- **Use headphones.** With speakers, a microphone will feed back. That's why the input always starts off.
+- **The interface's Mixer / Direct Monitor knob**: turn it toward the computer (USB / Playback / VSL) to hear only PlayIt's mix. Toward Input you hear the input directly in hardware, with no delay at all.
+- **Latency**: about 12 ms round trip, measured on Linux. If you hear clicks, raise the **block size** in the same dialog (bigger = slightly more delay, more stable). Over Bluetooth (150-300 ms) live playing isn't possible.
+- **Linux (PipeWire)**: the input is chosen in the system sound settings, just like the output; the dialog shows which one is active and how many channels it has.
+- **macOS**: asks for microphone permission the first time (System Settings → Privacy & Security → Microphone).
+- **Windows**: Settings → Privacy → Microphone must allow desktop apps, or you get silence.
+- **It doesn't record**: it only monitors. The input shows in the visualizer, but nothing is saved to a file.
 
 ## Supported systems
 
