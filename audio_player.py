@@ -55,8 +55,9 @@ from chords import (CHORD_MIN_CHOICES, DISPLAY_MIN_CHORD_S, ChordsQueue,
 from dialogs import (
     AboutDialog, QueueDialog, SplitDialog, SearchDialog,  # DownloadDialog: yt-dlp deshabilitado: descargas inconsistentes
     UpdateDialog, CorrectSongDialog, SongInfoDialog, RemotePairDialog,
-    PlaybackQueueDialog,
+    PlaybackQueueDialog, ExternalInputDialog,
 )
+from audio_input import DEFAULT_BLOCKSIZE, DEFAULT_GAIN, InputMonitor, system_input_only
 from remote_server import RemoteBridge, RemoteServer
 from lazy_resources import (LazyAudioManager, LazyImageManager, LazyLyricsManager,
                             LazyPlaylistLoader, get_song_duration,
@@ -89,6 +90,7 @@ class AudioPlayer(QMainWindow):
     lyrics_error = pyqtSignal(str)
     lyrics_not_found = pyqtSignal()
     lyrics_refetched = pyqtSignal(str, bool)  # ruta de la canción, encontradas
+    input_lost = pyqtSignal()  # la entrada externa murió sola (desde el hilo de PortAudio)
 
     # ──────────────────────────────────────────────────────────────────────
     # ── Inicialización ───────────────────────────────────────────────────
@@ -154,6 +156,20 @@ class AudioPlayer(QMainWindow):
         self._playlist_rev = 0
         self._remote_bridge = None
         self._remote_server = None
+
+        # Entrada externa (mic / guitarra encima de la canción): stream propio de baja
+        # latencia, ver audio_input.py. Arranca siempre apagada (acople con bocinas).
+        self.input_cfg = {**self.INPUT_DEFAULTS,
+                          **(load_settings().get("external_input") or {})}
+        if self.input_cfg["device"] is not None and system_input_only():
+            # Guardado antes de ocultar los hw:X,Y en Linux (ver system_input_only)
+            self.input_cfg.update(device=None, hostapi=None)
+        self.input_monitor = InputMonitor(on_stopped=self.input_lost.emit)
+        self.input_lost.connect(self._on_input_lost)
+        # Sin canción sonando, el visualizador se alimenta solo de la entrada
+        self._input_viz_timer = QTimer(self)
+        self._input_viz_timer.setInterval(33)
+        self._input_viz_timer.timeout.connect(self._feed_input_visualizer)
 
         # Búsqueda en playlist
         self._search_query = ""
@@ -989,6 +1005,7 @@ class AudioPlayer(QMainWindow):
     def closeEvent(self, event):
         # Detener streams de audio y carga en curso antes del teardown:
         # streams vivos de PortAudio durante el cierre causan segfault
+        self.input_monitor.shutdown()
         self._control_channels('stop')
         self.lazy_playlist.stop_loading()
         self.demucs.cleanup()
@@ -1274,6 +1291,7 @@ class AudioPlayer(QMainWindow):
             ("Alt+2", self.track_toggle_actions[1]),
             ("Alt+3", self.track_toggle_actions[2]),
             ("Alt+4", self.track_toggle_actions[3]),
+            ("Alt+5", self.input_action),
         ):
             sc = QShortcut(QKeySequence(seq), self.lyrics_container)
             sc.activated.connect(action.trigger)
@@ -1440,7 +1458,11 @@ class AudioPlayer(QMainWindow):
                     chunk /= peak
 
                 if hasattr(self, 'analyzer'):
-                    self.analyzer.process(chunk)
+                    # La entrada externa se suma solo a lo que ve el visualizador:
+                    # su audio va por su propio stream (sin la latencia de este)
+                    mon = self.input_monitor
+                    self.analyzer.process(
+                        chunk + mon.read_tap(n)[:, None] if mon.running else chunk)
 
                 try:
                     stream.write(chunk)
@@ -1702,7 +1724,8 @@ class AudioPlayer(QMainWindow):
             self.set_mute(track_name, not self.mute_states[track_name])
 
     _TRACK_LABELS = {"drums": N_("Batería"), "vocals": N_("Vocal"),
-                     "bass": N_("Bajo"), "other": N_("Otros")}
+                     "bass": N_("Bajo"), "other": N_("Otros"),
+                     "input": N_("Entrada externa")}
 
     def _show_fs_track_toast(self, track_name: str, muted: bool):
         """Mensaje momentáneo (esquina superior derecha) al togglear una pista
@@ -1728,6 +1751,123 @@ class AudioPlayer(QMainWindow):
         self._fs_toast.show()
         self._fs_toast.raise_()
         self._fs_toast_timer.start(1500)
+
+    # ──────────────────────────────────────────────────────────────────────
+    # ── Entrada externa (mic / guitarra) ─────────────────────────────────
+    # ──────────────────────────────────────────────────────────────────────
+    # Se persiste nombre + hostapi del dispositivo, nunca el índice (cambia al
+    # conectar/desconectar USB). device None = entrada por defecto del SO.
+    INPUT_DEFAULTS = {"device": None, "hostapi": None, "channels": [0], "stereo": False,
+                      "gain": DEFAULT_GAIN, "blocksize": DEFAULT_BLOCKSIZE}
+
+    def show_input_dialog(self):
+        dialog = ExternalInputDialog(self)
+        bg_image(dialog, 'images/split_dialog/split.png')
+        dialog.exec()
+
+    def apply_input_config(self, **changes):
+        """Guarda la configuración y la aplica en vivo si la entrada está sonando."""
+        self.input_cfg.update(changes)
+        save_setting("external_input", self.input_cfg)
+        mon = self.input_monitor
+        if not mon.running:
+            return
+        if "gain" in changes:
+            mon.gain = self.input_cfg["gain"]
+        if changes.keys() & {"device", "hostapi", "blocksize"}:
+            try:
+                self._start_input()
+            except (LookupError, ValueError, sd.PortAudioError) as e:
+                self._input_failed(e)
+        elif changes.keys() & {"channels", "stereo"}:
+            mon.set_route(tuple(self.input_cfg["channels"]), self.input_cfg["stereo"])
+
+    def set_input_enabled(self, enabled: bool):
+        """Fuente de verdad del encendido (menú, Alt+5, diálogo): mismo patrón que set_mute."""
+        was = self.input_monitor.running
+        if enabled and not was:
+            self._warn_input_feedback_once()
+            try:
+                self._start_input()
+            except (LookupError, ValueError, sd.PortAudioError) as e:
+                self._input_failed(e)
+                return
+        elif not enabled and was:
+            self._stop_input()
+        self._sync_input_ui(was)
+
+    def _start_input(self):
+        cfg = self.input_cfg
+        # El proceso de la entrada busca el dispositivo en su propia lista (releída en cada
+        # arranque): la de este proceso puede no ver un USB conectado después
+        device = None if cfg["device"] is None else (cfg["device"], cfg["hostapi"])
+        mon = self.input_monitor
+        mon.gain = cfg["gain"]
+        mon.start(device, tuple(cfg["channels"]), bool(cfg["stereo"]), int(cfg["blocksize"]))
+        if self.playback_state != "Activa":
+            self.analyzer.configure(int(mon.samplerate))
+        self._input_viz_timer.start()
+
+    def _stop_input(self):
+        self.input_monitor.stop()
+        self._input_viz_timer.stop()
+        if self.playback_state != "Activa":
+            self.visualizer.clear()
+            if self._fs_visualizer is not None:
+                self._fs_visualizer.clear()
+
+    def _sync_input_ui(self, was: bool):
+        running = self.input_monitor.running
+        self.input_action.setChecked(running)
+        self.update_status()
+        if self._lyrics_fullscreen and running != was:
+            self._show_fs_track_toast("input", not running)
+
+    def _input_failed(self, error: Exception):
+        was = self.input_monitor.running
+        self._stop_input()
+        self._sync_input_ui(was)
+        if isinstance(error, LookupError):
+            text = tr("«{name}» no está conectado.").format(name=error.args[0])
+        else:
+            text = tr("No se pudo abrir la entrada:\n{error}").format(error=error)
+        styled_message_box(self, tr("Entrada externa"), text, QMessageBox.Icon.Critical)
+
+    def _on_input_lost(self):
+        """El stream murió solo (USB desconectado): llega por señal al hilo GUI."""
+        self._stop_input()
+        self._sync_input_ui(True)
+        self.show_status_message(
+            tr("Se perdió la entrada externa (¿se desconectó el dispositivo?)"))
+
+    def _warn_input_feedback_once(self):
+        if load_settings().get("input_feedback_warned"):
+            return
+        save_setting("input_feedback_warned", True)
+        styled_message_box(self, tr("Entrada externa"), tr(ExternalInputDialog.HINT))
+
+    def _feed_input_visualizer(self):
+        # Con canción sonando la suma la hace _stream_writer
+        if self.playback_state == "Activa" or not self.input_monitor.running:
+            return
+        mon = self.input_monitor
+        self.analyzer.process(mon.read_tap(int(mon.samplerate * 0.033)))
+
+    def can_refresh_input_devices(self) -> bool:
+        """Releer la lista del diálogo exige reinicializar el PortAudio de este proceso, y
+        eso mata los streams de la canción: solo sin canción cargada. La entrada no se
+        entera (su proceso tiene su propio PortAudio y relee en cada arranque). Con la
+        entrada del sistema (Linux + PipeWire) no hace falta: solo se relee pactl."""
+        return system_input_only() or not self._sd_streams
+
+    def refresh_input_devices(self) -> bool:
+        if system_input_only():
+            return True  # el diálogo relee system_input_info()
+        if not self.can_refresh_input_devices():
+            return False
+        sd._terminate()
+        sd._initialize()
+        return True
 
     # ──────────────────────────────────────────────────────────────────────
     # ── Auto-unmute de voz en secciones sin letra ────────────────────────
@@ -1860,6 +2000,7 @@ class AudioPlayer(QMainWindow):
                 tr("Canciones: {n}").format(n=len(self.playlist)),
                 tr("Reproducción: {estado}").format(estado=self._state_text()),
                 tr("Remoto: activo") if self._remote_server is not None else "",
+                tr("Entrada: activa") if self.input_monitor.running else "",
                 self.demucs.status_text(),
                 tr("Cache: {n} elementos").format(
                     n=self._cached_stats.get('total_cached_items', 0)),
@@ -3024,6 +3165,11 @@ class AudioPlayer(QMainWindow):
                 (tr("Otros (mute/unmute)"), "Alt+4", self.other_btn),
             )
         ]
+
+        input_menu = self._submenu(options_menu, tr("Entrada externa"))
+        add(input_menu, tr("Configurar…"), self.show_input_dialog)
+        self.input_action = add(input_menu, tr("Escuchar entrada"), self.set_input_enabled,
+                                "Alt+5", checkable=True)
 
         self.remote_action = add(options_menu, tr("Modo remoto (PlayIt Mobile)…"),
                                  checkable=True)

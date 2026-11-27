@@ -30,6 +30,7 @@ Dos piezas:
   fondo transparente y sin robar clics del ratón.
 """
 
+import threading
 import time
 
 import numpy as np
@@ -68,6 +69,9 @@ class AudioAnalyzer(QObject):
         self._prev = np.zeros(num_bars, dtype=np.float32)
         self._peak = 1e-6
         self._last_emit = 0.0
+        # Dos productores posibles: _stream_writer (canción) y el timer GUI de la entrada
+        # externa sin canción; se cruzan solo en los cambios de estado
+        self._lock = threading.Lock()
 
         self.configure(sample_rate)
 
@@ -102,14 +106,15 @@ class AudioAnalyzer(QObject):
             return
 
         mono = chunk.mean(axis=1) if chunk.ndim > 1 else chunk
-        self._append(mono.astype(np.float32, copy=False))
+        with self._lock:
+            self._append(mono.astype(np.float32, copy=False))
 
-        now = time.monotonic()
-        if now - self._last_emit < self._interval:
-            return
-        self._last_emit = now
+            now = time.monotonic()
+            if now - self._last_emit < self._interval:
+                return
+            self._last_emit = now
 
-        bars = self._compute()
+            bars = self._compute()
         self.bars_ready.emit(bars)
 
     def _append(self, mono: np.ndarray):

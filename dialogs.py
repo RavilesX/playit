@@ -14,13 +14,19 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-from PyQt6.QtCore import Qt, pyqtSignal, QUrl, QPoint, QDir
+from PyQt6.QtCore import Qt, pyqtSignal, QUrl, QPoint, QDir, QTimer
 from PyQt6.QtGui import QDesktopServices, QImage, QPixmap, QPainter, QPen, QColor
 from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QTextEdit, QLabel, QPushButton, QLineEdit, QHBoxLayout,
     QFileDialog, QMessageBox, QCheckBox, QTableWidget, QTableWidgetItem,
     QAbstractItemView, QMenu, QWidget, QCompleter, QListWidget, QListWidgetItem,
+    QComboBox, QSlider, QProgressBar, QGridLayout,
 )
+import numpy as np
+import sounddevice as sd
+
+from audio_input import (BLOCKSIZE_CHOICES, MAX_INPUT_CHANNELS, channel_options,
+                         list_input_devices, system_input_info, system_input_only)
 from demucs_worker import AUDIO_INPUT_EXTS, AUDIO_INPUT_FILTER
 from i18n import N_, tr
 from resources import resource_path, bg_image, styled_message_box, style_url
@@ -33,6 +39,22 @@ import string
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+
+def checkbox_css(text_css: str = "color: #cfcfe0; font-size: 12px;") -> str:
+    """Mismos assets de checkbox que el resto de la app (incluyen la palomita);
+    el indicador default pierde la marca sobre el tema oscuro."""
+    unchecked = style_url('images/split_dialog/checkbox_unchecked.png')
+    checked = style_url('images/split_dialog/checkbox_checked.png')
+    hover = style_url('images/split_dialog/checkbox_hover01.png')
+    hover_checked = style_url('images/split_dialog/checkbox_hover02.png')
+    return f"""
+        QCheckBox {{ {text_css} spacing: 8px; }}
+        QCheckBox::indicator {{ width: 18px; height: 18px; image: url({unchecked}); }}
+        QCheckBox::indicator:checked {{ image: url({checked}); }}
+        QCheckBox::indicator:unchecked:hover {{ image: url({hover}); }}
+        QCheckBox::indicator:checked:hover {{ image: url({hover_checked}); }}
+    """
 
 
 class BaseDialog(QDialog):
@@ -948,19 +970,7 @@ class SplitDialog(BaseDialog):
         self.timing_chk.setToolTip(
             tr("Al terminar la separación muestra el tiempo total que tomó el proceso")
         )
-        # Mismos assets de checkbox que el resto de la app (incluyen la
-        # palomita); el indicador default pierde la marca sobre el tema oscuro.
-        unchecked = style_url('images/split_dialog/checkbox_unchecked.png')
-        checked = style_url('images/split_dialog/checkbox_checked.png')
-        hover = style_url('images/split_dialog/checkbox_hover01.png')
-        hover_checked = style_url('images/split_dialog/checkbox_hover02.png')
-        self.timing_chk.setStyleSheet(f"""
-            QCheckBox {{ color: #cfcfe0; spacing: 8px; font-size: 12px; }}
-            QCheckBox::indicator {{ width: 18px; height: 18px; image: url({unchecked}); }}
-            QCheckBox::indicator:checked {{ image: url({checked}); }}
-            QCheckBox::indicator:unchecked:hover {{ image: url({hover}); }}
-            QCheckBox::indicator:checked:hover {{ image: url({hover_checked}); }}
-        """)
+        self.timing_chk.setStyleSheet(checkbox_css())
         return self.timing_chk
 
     def _create_folder_button(self) -> QPushButton:
@@ -1715,3 +1725,262 @@ class RemotePairDialog(BaseDialog):
             self.qr_label.setWordWrap(True)
         else:
             self.qr_label.setPixmap(pixmap)
+
+
+def input_route_label(chans: tuple[int, ...], stereo: bool) -> str:
+    """Texto del combo de canales de la entrada externa (canales 0-based → 1-based)."""
+    if len(chans) == 1:
+        return tr("Entrada {n} (mono)").format(n=chans[0] + 1)
+    a, b = chans[0] + 1, chans[1] + 1
+    if stereo:
+        return tr("Entradas {a}+{b} (estéreo)").format(a=a, b=b)
+    return tr("Entradas {a}+{b} (mono, suma)").format(a=a, b=b)
+
+
+class ExternalInputDialog(BaseDialog):
+    """Configura la entrada externa (mic / guitarra) que suena encima de la canción.
+
+    No guarda estado propio: lee y escribe a través del reproductor
+    (`input_cfg`, `apply_input_config`, `set_input_enabled`), que es la fuente de
+    verdad, igual que con el mute. Los cambios se aplican en vivo."""
+
+    METER_FLOOR_DB = -60.0
+    CLIP_LEVEL = 0.99     # pico de entrada a partir del cual la interfaz satura
+    CLIP_HOLD_TICKS = 20  # ~1 s en rojo tras un clip
+    HINT = N_(
+        "Usa audífonos: con bocinas, un micrófono se acopla.\n"
+        "Si tu interfaz tiene perilla Mixer o Direct Monitor, llévala hacia la "
+        "computadora (USB / Playback / VSL) para oír solo esta mezcla."
+    )
+    SYSTEM_HINT = N_("La entrada se elige en la configuración de sonido del sistema, "
+                     "igual que la salida. Después pulsa «Actualizar lista».")
+
+    def __init__(self, player):
+        super().__init__(player, tr("Entrada externa"), (440, 600))
+        self.player = player
+        self._clip_hold: list[int] = []
+        self._setup_input_ui()
+        self._fill_devices()
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+        self._tick()
+
+    # ── UI ───────────────────────────────────────────────────────────────
+    def _setup_input_ui(self):
+        cfg = self.player.input_cfg
+        self.device_combo = QComboBox()
+        self.device_combo.currentIndexChanged.connect(self._on_device_changed)
+        self.refresh_btn = QPushButton(tr("Actualizar lista"))
+        self.refresh_btn.setObjectName("playlistToolBtn")
+        self.refresh_btn.setAutoDefault(False)
+        self.refresh_btn.clicked.connect(self._refresh)
+        dev_row = QHBoxLayout()
+        dev_row.addWidget(self.device_combo, 1)
+        dev_row.addWidget(self.refresh_btn)
+
+        self.channel_combo = QComboBox()
+        self.channel_combo.currentIndexChanged.connect(self._on_channels_changed)
+
+        self.gain_slider = QSlider(Qt.Orientation.Horizontal)
+        self.gain_slider.setRange(0, 200)
+        self.gain_slider.setValue(round(cfg["gain"] * 100))
+        self.gain_label = QLabel()
+        self.gain_label.setStyleSheet("color: white;")
+        self.gain_slider.valueChanged.connect(self._on_gain_changed)
+        gain_row = QHBoxLayout()
+        gain_row.addWidget(self.gain_slider, 1)
+        gain_row.addWidget(self.gain_label)
+        self._update_gain_label()
+
+        self.block_combo = QComboBox()
+        for b in BLOCKSIZE_CHOICES:
+            self.block_combo.addItem(tr("{n} muestras").format(n=b), b)
+        self.block_combo.setCurrentIndex(max(0, self.block_combo.findData(cfg["blocksize"])))
+        self.block_combo.setToolTip(tr("Más chico = menos retraso. Si oyes clics, súbelo."))
+        self.block_combo.currentIndexChanged.connect(
+            lambda _: self.player.apply_input_config(blocksize=self.block_combo.currentData()))
+
+        self.meter_grid = QGridLayout()
+        self.meter_grid.setHorizontalSpacing(6)
+        self.meters: list[QProgressBar] = []
+
+        self.latency_label = QLabel()
+        self.latency_label.setStyleSheet("color: #e0e0e0; font-size: 11px;")
+        self.latency_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.listen_chk = QCheckBox(tr("Escuchar entrada (Alt+5)"))
+        self.listen_chk.setStyleSheet(checkbox_css("color: white; font-weight: bold;"))
+        self.listen_chk.clicked.connect(self.player.set_input_enabled)
+
+        hint = QLabel(tr(self.HINT) + ("\n\n" + tr(self.SYSTEM_HINT)
+                                       if system_input_only() else ""))
+        hint.setWordWrap(True)
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setStyleSheet("color: #F88FFF; font-size: 11px;")
+
+        close_btn = QPushButton()
+        close_btn.setObjectName("aceptar_btn")
+        close_btn.setFixedSize(70, 70)
+        close_btn.setAutoDefault(False)
+        bg_image(close_btn, "images/split_dialog/aceptar_btn.png")
+        close_btn.clicked.connect(self.accept)
+
+        lay = self.main_layout
+        lay.addWidget(self._caption(tr("Dispositivo")))
+        lay.addLayout(dev_row)
+        lay.addWidget(self._caption(tr("Canales")))
+        lay.addWidget(self.channel_combo)
+        lay.addWidget(self._caption(tr("Nivel de entrada (rojo = satura: baja la ganancia en la interfaz)")))
+        lay.addLayout(self.meter_grid)
+        lay.addWidget(self._caption(tr("Volumen en PlayIt")))
+        lay.addLayout(gain_row)
+        lay.addWidget(self._caption(tr("Tamaño de bloque")))
+        lay.addWidget(self.block_combo)
+        lay.addWidget(self.latency_label)
+        lay.addWidget(self.listen_chk, alignment=Qt.AlignmentFlag.AlignCenter)
+        lay.addWidget(hint)
+        lay.addStretch()
+        lay.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignCenter)
+
+    @staticmethod
+    def _caption(text: str) -> QLabel:
+        label = QLabel(text)
+        label.setStyleSheet("color: #e0e0e0; font-size: 11px;")
+        return label
+
+    def _build_meters(self, n: int):
+        if len(self.meters) == n:
+            return
+        for m in self.meters:
+            m.deleteLater()
+        self.meters = []
+        for i in range(n):
+            bar = QProgressBar()
+            bar.setRange(0, int(-self.METER_FLOOR_DB))
+            bar.setTextVisible(False)
+            bar.setFixedHeight(10)
+            bar.setToolTip(tr("Entrada {n}").format(n=i + 1))
+            self.meter_grid.addWidget(QLabel(f"<span style='color:white'>{i + 1}</span>"),
+                                      i // 2, (i % 2) * 2)
+            self.meter_grid.addWidget(bar, i // 2, (i % 2) * 2 + 1)
+            self.meters.append(bar)
+        self._clip_hold = [0] * n
+        self._paint_meters(np.zeros(n))
+
+    # ── Datos ────────────────────────────────────────────────────────────
+    def _fill_devices(self):
+        cfg = self.player.input_cfg
+        self._system_info = system_input_info()
+        self.device_combo.blockSignals(True)
+        self.device_combo.clear()
+        if self._system_info:
+            label = tr("Entrada del sistema: {name}").format(name=self._system_info[0])
+        else:
+            label = tr("Entrada por defecto del sistema")
+        self.device_combo.addItem(label, None)
+        for d in list_input_devices():
+            self.device_combo.addItem(
+                f"{d['name']} [{d['hostapi']}] · {d['channels']} ch",
+                (d["name"], d["hostapi"], d["channels"]))
+        sel = 0
+        for i in range(1, self.device_combo.count()):
+            name, api, _ = self.device_combo.itemData(i)
+            if (name, api) == (cfg["device"], cfg["hostapi"]):
+                sel = i
+        self.device_combo.setCurrentIndex(sel)
+        self.device_combo.blockSignals(False)
+        if sel == 0 and cfg["device"] is not None:  # lo guardado ya no está en la lista
+            self.player.apply_input_config(device=None, hostapi=None)
+        self._fill_channels()
+
+    def _device_channels(self) -> int:
+        data = self.device_combo.currentData()
+        if data is not None:
+            return data[2]
+        if self._system_info:
+            return self._system_info[1]
+        try:
+            n = sd.query_devices(None, "input")["max_input_channels"]
+        except Exception:
+            n = 2
+        return max(1, min(n, MAX_INPUT_CHANNELS))
+
+    def _fill_channels(self):
+        cfg = self.player.input_cfg
+        n = self._device_channels()
+        current = (tuple(cfg["channels"]), bool(cfg["stereo"]))
+        self.channel_combo.blockSignals(True)
+        self.channel_combo.clear()
+        sel = 0
+        for i, (chans, stereo) in enumerate(channel_options(n)):
+            self.channel_combo.addItem(input_route_label(chans, stereo), (chans, stereo))
+            if (chans, stereo) == current:
+                sel = i
+        self.channel_combo.setCurrentIndex(sel)
+        self.channel_combo.blockSignals(False)
+        self._build_meters(n)
+        chans, stereo = self.channel_combo.currentData()
+        if (chans, stereo) != current:  # lo guardado no existe en este dispositivo
+            self.player.apply_input_config(channels=list(chans), stereo=stereo)
+
+    # ── Eventos ──────────────────────────────────────────────────────────
+    def _on_device_changed(self, _):
+        data = self.device_combo.currentData()
+        name, api = (data[0], data[1]) if data else (None, None)
+        self.player.apply_input_config(device=name, hostapi=api)
+        self._fill_channels()
+
+    def _on_channels_changed(self, _):
+        chans, stereo = self.channel_combo.currentData()
+        self.player.apply_input_config(channels=list(chans), stereo=stereo)
+
+    def _on_gain_changed(self, value: int):
+        self._update_gain_label()
+        self.player.apply_input_config(gain=value / 100.0)
+
+    def _update_gain_label(self):
+        self.gain_label.setText(f"{self.gain_slider.value()} %")
+
+    def _refresh(self):
+        if self.player.refresh_input_devices():
+            self._fill_devices()
+
+    def _tick(self):
+        mon = self.player.input_monitor
+        running = mon.running
+        # Alt+5 también enciende/apaga con el diálogo abierto: reflejarlo
+        if self.listen_chk.isChecked() != running:
+            self.listen_chk.setChecked(running)
+        self.refresh_btn.setEnabled(self.player.can_refresh_input_devices())
+        self.refresh_btn.setToolTip(
+            "" if self.refresh_btn.isEnabled()
+            else tr("Detén la canción para buscar dispositivos nuevos"))
+        if running:
+            self.latency_label.setText(
+                tr("Latencia reportada: {ms} ms").format(ms=f"{mon.latency_ms:.1f}"))
+            # El stream abre hasta MAX_INPUT_CHANNELS; se muestran los del dispositivo
+            self._paint_meters(mon.read_levels()[:len(self.meters)])
+        else:
+            self.latency_label.setText(tr("Entrada apagada"))
+            self._paint_meters(np.zeros(len(self.meters)))
+
+    def _paint_meters(self, levels):
+        for i, (bar, v) in enumerate(zip(self.meters, levels)):
+            db = 20 * np.log10(v) if v > 0 else self.METER_FLOOR_DB
+            bar.setValue(int(max(0.0, db - self.METER_FLOOR_DB)))
+            if v >= self.CLIP_LEVEL:
+                self._clip_hold[i] = self.CLIP_HOLD_TICKS
+            clipped = self._clip_hold[i] > 0
+            self._clip_hold[i] = max(0, self._clip_hold[i] - 1)
+            color = "#ff3b3b" if clipped else "#F88FFF"
+            if bar.property("clip") != clipped:
+                bar.setProperty("clip", clipped)
+                bar.setStyleSheet(
+                    f"QProgressBar {{ background: rgba(255,255,255,30); border: 0; }}"
+                    f"QProgressBar::chunk {{ background: {color}; }}")
+
+    def done(self, r):
+        self._timer.stop()
+        super().done(r)

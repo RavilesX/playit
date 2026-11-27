@@ -14,19 +14,15 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
+import multiprocessing
 import os
 os.environ["TORCH_LOAD_WEIGHTS_ONLY"] = "0"
 import sys
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QLibraryInfo, QTimer, QTranslator, Qt
-from PyQt6.QtGui import QPixmap
-from audio_player import AudioPlayer
-from resources import load_app_fonts, resource_path
-from platform_utils import configure_logging
-from i18n import detect_system_language, load_language, tr
-from settings import load_settings
 
-configure_logging()
+# Todo lo demás se importa dentro del bloque __main__: la entrada externa corre en un
+# proceso aparte (audio_input._worker_main) lanzado con "spawn", que reimporta este archivo
+# como __mp_main__. Importar aquí PyQt6 / AudioPlayer / el logging haría que ese proceso
+# cargara la app entera (y escribiera al mismo playit.log).
 
 
 def create_player():
@@ -37,6 +33,21 @@ def create_player():
 
 
 if __name__ == "__main__":
+    # Primero que nada: en el ejecutable de PyInstaller, el proceso de la entrada externa
+    # arranca como otra instancia del .exe y esto lo desvía a su función.
+    multiprocessing.freeze_support()
+
+    from PyQt6.QtWidgets import QApplication
+    from PyQt6.QtCore import QLibraryInfo, QTimer, QTranslator, Qt
+    from PyQt6.QtGui import QPixmap
+    from audio_player import AudioPlayer
+    from resources import load_app_fonts, resource_path
+    from platform_utils import configure_logging
+    from i18n import detect_system_language, load_language, tr
+    from settings import load_settings
+
+    configure_logging()
+
     app = QApplication(sys.argv)
     # Antes de cualquier QSS: estilos.css pide "Saira Stencil One" por nombre.
     load_app_fonts()

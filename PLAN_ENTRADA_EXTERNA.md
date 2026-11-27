@@ -285,6 +285,29 @@ Conclusiones:
     se ocultan los canales posteriores al último canal con señal.
 - Pendiente: repetir la sonda en Windows (WASAPI) y macOS (M2), y con la UMC404HD.
 
+### Fase 2 en la app (2026-11-26)
+
+- **Dentro del proceso de la app, el callback no alcanza.** Con letras, visualizador y
+  acordes compartiendo el GIL, en ~2 min hubo 583 xruns y el callback llegó a 16.5 ms (de
+  2.9 ms). Se oían clics, más en fullscreen. La misma sonda corriendo **en otro proceso**
+  con la app en fullscreen al lado: 8 xruns en 40 s y 1 clic.
+  → **La entrada corre en un proceso aparte** (`multiprocessing` spawn, `audio_input._worker_main`).
+  Controles y lecturas van por memoria compartida (`MonitorCore`) y arrancar/parar por un Pipe.
+  `main.py` importa Qt y la app dentro de `__main__` (el hijo lo reimporta como `__mp_main__`)
+  y llama `freeze_support()` para PyInstaller.
+  Resultado: 2 canciones (~8 min) cantando encima, 1 clic; 15 xruns en 6 min, callback máx 3.7 ms.
+  Arranque: 224 ms el primero (lanzar el proceso), 60 ms los siguientes.
+- **Elegir `hw:2,0` en el diálogo daba clics y "Invalid sample rate" al reconectar el USB.**
+  → En Linux con PipeWire solo se ofrece la entrada del sistema, con nombre y canales leídos
+  con `pactl`, y se migra lo guardado. Al reconectar, PipeWire la retoma sola.
+- **Abierto, probablemente ajeno a PlayIt:** dos veces la canción sonó "hueca" desde el inicio,
+  con la entrada apagada, y se corrigió al encender la entrada. La ruta de los stems no cambió.
+  Sospecha: la AudioBox (4.0 en PipeWire, implicit feedback USB) arranca la reproducción con los
+  canales desalineados y se resincroniza al abrir la captura. La AudioBox nunca se usó antes en
+  esta máquina. Para diagnosticar cuando vuelva a pasar: `speaker-test -c 2 -t wav -l 1` sin
+  tocar nada, y capturar el estado de PipeWire antes y después de encender la entrada.
+- Pendiente: probar el ejecutable de PyInstaller (el proceso aparte depende de `freeze_support`).
+
 ## 8. Orden sugerido y verificación
 1. Fase 1 + tests → prueba manual con un script de 20 líneas en cada SO: ¿abre el dúplex?,
    ¿qué latencia reporta?, ¿chasquea con bloque de 128/256? En Linux, con y sin
