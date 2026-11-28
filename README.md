@@ -86,14 +86,14 @@ Para tocar o cantar encima de la canción: PlayIt mezcla en vivo lo que entra po
 
 1. **Opciones → Entrada externa → Configurar…**
 2. Elegí el dispositivo y los canales: **Entrada N (mono)** para un mic o una guitarra, **Entradas 1+2 (estéreo)** para un teclado o pedalera estéreo, o **Entradas 1+2 (mono, suma)** para mic y guitarra a la vez. El medidor muestra la señal de cada canal; si se pone **rojo**, la interfaz satura: bajá la ganancia en la perilla de la interfaz.
-3. Marcá **Escuchar entrada**, o usá **Alt+5** (también en pantalla completa).
+3. Marcá **Escuchar entrada**, o usá **Alt+5** (también en pantalla completa). El volumen de la entrada se ajusta con la **perilla chica** a la derecha del volumen general, sin abrir el diálogo.
 
 Detalles que conviene saber:
 
 - **Usá audífonos.** Con bocinas, un micrófono se acopla. Por eso la entrada arranca siempre apagada.
 - **Perilla Mixer / Direct Monitor de la interfaz**: llevala hacia la computadora (USB / Playback / VSL) para oír solo la mezcla de PlayIt. Hacia Input oís la entrada directo por hardware, sin ningún retraso.
 - **Latencia**: unos 12 ms de ida y vuelta medidos en Linux. Si oís clics, subí el **tamaño de bloque** en el mismo diálogo (más grande = algo más de retraso, más estable). Por Bluetooth (150-300 ms) no se puede tocar en vivo.
-- **Linux (PipeWire)**: la entrada se elige en la configuración de sonido del sistema, igual que la salida; el diálogo muestra cuál está activa y cuántos canales tiene.
+- **Linux (PipeWire)**: el diálogo lista la entrada del sistema y cada interfaz conectada, con sus canales reales. Si oís clics, agregá tu usuario al grupo `pipewire` (`sudo usermod -aG pipewire $USER`) y volvé a iniciar sesión: la entrada corre así con prioridad de tiempo real.
 - **macOS**: la primera vez pide permiso de micrófono (Configuración del Sistema → Privacidad y seguridad → Micrófono).
 - **Windows**: Configuración → Privacidad → Micrófono tiene que permitir el acceso a las apps de escritorio, o llega silencio.
 - **No graba**: solo escucha. La entrada se ve en el visualizador, pero no se guarda en ningún archivo.
@@ -307,14 +307,14 @@ To play or sing along: PlayIt mixes, live, whatever comes in through your audio 
 
 1. **Opciones → Entrada externa → Configurar…** ("Options → External input → Configure…" in an English UI)
 2. Pick the device and channels: **Input N (mono)** for a mic or a guitar, **Inputs 1+2 (stereo)** for a stereo keyboard or pedalboard, or **Inputs 1+2 (mono, summed)** for mic and guitar together. The meter shows each channel's signal; if it turns **red**, the interface is clipping: lower the gain knob on the interface.
-3. Check **Monitor input**, or press **Alt+5** (works in fullscreen too).
+3. Check **Monitor input**, or press **Alt+5** (works in fullscreen too). The input volume is on the **small knob** right of the master volume, no need to open the dialog.
 
 Worth knowing:
 
 - **Use headphones.** With speakers, a microphone will feed back. That's why the input always starts off.
 - **The interface's Mixer / Direct Monitor knob**: turn it toward the computer (USB / Playback / VSL) to hear only PlayIt's mix. Toward Input you hear the input directly in hardware, with no delay at all.
 - **Latency**: about 12 ms round trip, measured on Linux. If you hear clicks, raise the **block size** in the same dialog (bigger = slightly more delay, more stable). Over Bluetooth (150-300 ms) live playing isn't possible.
-- **Linux (PipeWire)**: the input is chosen in the system sound settings, just like the output; the dialog shows which one is active and how many channels it has.
+- **Linux (PipeWire)**: the dialog lists the system input and every connected interface, with its real channels. If you hear clicks, add your user to the `pipewire` group (`sudo usermod -aG pipewire $USER`) and log in again: the input then runs at real-time priority.
 - **macOS**: asks for microphone permission the first time (System Settings → Privacy & Security → Microphone).
 - **Windows**: Settings → Privacy → Microphone must allow desktop apps, or you get silence.
 - **It doesn't record**: it only monitors. The input shows in the visualizer, but nothing is saved to a file.

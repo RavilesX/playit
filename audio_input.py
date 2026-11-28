@@ -395,9 +395,12 @@ def _worker_main(conn, ctrl, buf):
             except (OSError, EOFError):
                 pass
 
+    def stats():
+        return int(core.ctrl[_XRUNS]), float(core.ctrl[_CB_MAX]), bool(core.ctrl[_RT] > 0)
+
     def finished():
         if not state["stopping"]:
-            send("lost")
+            send("lost", *stats())
 
     def close():
         with state_lock:
@@ -420,7 +423,7 @@ def _worker_main(conn, ctrl, buf):
                 return  # aviso de un stream que ya se cerró
             core.ctrl[_NROUTE] = 0  # silencio ya, antes de que suene el mic de la laptop
             close()
-        send("lost")
+        send("lost", *stats())
 
     while True:
         try:
@@ -450,8 +453,7 @@ def _worker_main(conn, ctrl, buf):
                 send("started", n_in, sr, lat_ms, name)
         elif cmd == "stop":
             close()
-            send("stopped", int(core.ctrl[_XRUNS]), float(core.ctrl[_CB_MAX]),
-                 core.ctrl[_RT] > 0)
+            send("stopped", *stats())
         elif cmd == "quit":
             close()
             break
@@ -620,6 +622,9 @@ class InputMonitor:
                 msg = conn.recv()
             except (EOFError, OSError):
                 msg = ("dead",)
+            if msg[0] == "lost" and len(msg) == 4:
+                logger.info("Entrada externa perdida: %d xruns, callback máx %.2f ms, "
+                            "tiempo real: %s", msg[1], msg[2], "sí" if msg[3] else "no")
             if msg[0] in ("lost", "dead"):
                 if self._running:
                     self._running = False

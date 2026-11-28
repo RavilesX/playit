@@ -1778,6 +1778,12 @@ class AudioPlayer(QMainWindow):
         """Guarda la configuración y la aplica en vivo si la entrada está sonando."""
         self.input_cfg.update(changes)
         save_setting("external_input", self.input_cfg)
+        if "gain" in changes and hasattr(self, "input_dial"):
+            value = round(self.input_cfg["gain"] * 100)
+            if self.input_dial.value() != value:  # cambio desde el diálogo: mover el dial
+                self.input_dial.blockSignals(True)
+                self.input_dial.setValue(value)
+                self.input_dial.blockSignals(False)
         mon = self.input_monitor
         if not mon.running:
             return
@@ -2066,9 +2072,20 @@ class AudioPlayer(QMainWindow):
         self.volume_dial.setNotchesVisible(True)
         self.volume_dial.valueChanged.connect(self.set_volume)
 
+        # Volumen de la entrada externa a mano, sin abrir el diálogo (mismo 0-200 % que su
+        # slider; apply_input_config mantiene los dos iguales)
+        self.input_dial = CustomDial()
+        self.input_dial.setRange(0, 200)
+        self.input_dial.setValue(round(self.input_cfg["gain"] * 100))
+        self.input_dial.setFixedSize(80, 80)
+        self.input_dial.setNotchesVisible(True)
+        self.input_dial.setToolTip(tr("Volumen de la entrada externa (Alt+5 la enciende)"))
+        self.input_dial.valueChanged.connect(
+            lambda v: self.apply_input_config(gain=v / 100.0))
+
         layout = QHBoxLayout()
         for w in (self.prev_btn, self.play_btn, self.next_btn,
-                  self.repeat_btn, self.stop_btn, self.volume_dial):
+                  self.repeat_btn, self.stop_btn, self.volume_dial, self.input_dial):
             layout.addWidget(w)
         return layout
 

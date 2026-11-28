@@ -167,3 +167,18 @@ def test_watchdog_reports_stalled_input(env):
         player._check_input_alive()
     assert not player.input_monitor.running and not player.input_action.isChecked()
     assert not player._input_watchdog.isActive()
+
+
+def test_input_dial_and_dialog_share_the_gain(env, qtbot):
+    player, saved = env
+    player.input_dial.setValue(137)  # el dial de la ventana principal
+    assert saved["external_input"]["gain"] == pytest.approx(1.37)
+    player.set_input_enabled(True)
+    player.input_dial.setValue(80)
+    assert player.input_monitor.gain == pytest.approx(0.8)  # en vivo
+    dlg = dialogs.ExternalInputDialog(player)
+    qtbot.addWidget(dlg)
+    assert dlg.gain_slider.value() == 80
+    dlg.gain_slider.setValue(120)  # desde el diálogo: el dial lo refleja
+    assert player.input_dial.value() == 120
+    dlg.reject()
