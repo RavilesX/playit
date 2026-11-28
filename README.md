@@ -86,7 +86,7 @@ Para tocar o cantar encima de la canción: PlayIt mezcla en vivo lo que entra po
 
 1. **Opciones → Entrada externa → Configurar…**
 2. Elegí el dispositivo y los canales: **Entrada N (mono)** para un mic o una guitarra, **Entradas 1+2 (estéreo)** para un teclado o pedalera estéreo, o **Entradas 1+2 (mono, suma)** para mic y guitarra a la vez. El medidor muestra la señal de cada canal; si se pone **rojo**, la interfaz satura: bajá la ganancia en la perilla de la interfaz.
-3. Marcá **Escuchar entrada**, o usá **Alt+5** (también en pantalla completa). El volumen de la entrada se ajusta con la **perilla chica** a la derecha del volumen general, sin abrir el diálogo.
+3. Marcá **Escuchar entrada**, o usá **Alt+5** (también en pantalla completa). El volumen de la entrada se ajusta con la **perilla chica** a la derecha del volumen general, sin abrir el diálogo; un **doble clic** sobre ella enciende o apaga la entrada.
 
 Detalles que conviene saber:
 
@@ -307,7 +307,7 @@ To play or sing along: PlayIt mixes, live, whatever comes in through your audio 
 
 1. **Opciones → Entrada externa → Configurar…** ("Options → External input → Configure…" in an English UI)
 2. Pick the device and channels: **Input N (mono)** for a mic or a guitar, **Inputs 1+2 (stereo)** for a stereo keyboard or pedalboard, or **Inputs 1+2 (mono, summed)** for mic and guitar together. The meter shows each channel's signal; if it turns **red**, the interface is clipping: lower the gain knob on the interface.
-3. Check **Monitor input**, or press **Alt+5** (works in fullscreen too). The input volume is on the **small knob** right of the master volume, no need to open the dialog.
+3. Check **Monitor input**, or press **Alt+5** (works in fullscreen too). The input volume is on the **small knob** right of the master volume, no need to open the dialog; **double-click** it to turn the input on or off.
 
 Worth knowing:
 

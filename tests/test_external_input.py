@@ -169,13 +169,43 @@ def test_watchdog_reports_stalled_input(env):
     assert not player._input_watchdog.isActive()
 
 
-def test_input_dial_enabled_only_while_monitoring(env):
+def test_input_dial_active_only_while_monitoring(env):
     player, _ = env
-    assert not player.input_dial.isEnabled()
+    assert player.input_dial.is_inactive()
     player.set_input_enabled(True)
-    assert player.input_dial.isEnabled()
+    assert not player.input_dial.is_inactive()
     player.set_input_enabled(False)
-    assert not player.input_dial.isEnabled()
+    assert player.input_dial.is_inactive()
+
+
+def test_input_dial_double_click_toggles_without_moving(env, qtbot):
+    from PyQt6.QtCore import QPoint, Qt
+    player, saved = env
+    dial = player.input_dial
+    player.apply_input_config(gain=0.5)
+    edge = QPoint(dial.width() // 2, 4)  # arriba del anillo: un clic ahí movería el valor
+    qtbot.mouseDClick(dial, Qt.MouseButton.LeftButton, pos=edge)  # apagada: la enciende
+    assert player.input_monitor.running and not dial.is_inactive()
+    qtbot.mousePress(dial, Qt.MouseButton.LeftButton, pos=edge)  # 1er clic: mueve
+    qtbot.mouseRelease(dial, Qt.MouseButton.LeftButton, pos=edge)
+    assert dial.value() != 50  # el clic suelto sí mueve la perilla
+    qtbot.mouseDClick(dial, Qt.MouseButton.LeftButton, pos=edge)  # 2º: apaga y deshace
+    assert not player.input_monitor.running and dial.is_inactive()
+    assert dial.value() == 50 and saved["external_input"]["gain"] == pytest.approx(0.5)
+
+
+def test_inactive_dial_ignores_wheel(env, qtbot):
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    from PyQt6.QtWidgets import QApplication
+    player, _ = env
+    dial = player.input_dial
+    before = dial.value()
+    ev = QWheelEvent(QPointF(10, 10), QPointF(10, 10), QPoint(0, 0), QPoint(0, 120),
+                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                     Qt.ScrollPhase.NoScrollPhase, False)
+    QApplication.sendEvent(dial, ev)
+    assert dial.value() == before
 
 
 def test_input_dial_and_dialog_share_the_gain(env, qtbot):

@@ -404,5 +404,5 @@
   "Entrada del sistema: {name}": "System input: {name}",
   "«Entrada del sistema» sigue la que elijas en la configuración de sonido. Si conectas otra interfaz, pulsa «Actualizar lista».": "“System input” follows the one you pick in the sound settings. If you plug in another interface, press “Refresh list”.",
   "{name} (no conectado)": "{name} (not connected)",
-  "Volumen de la entrada externa (Alt+5 la enciende)": "External input volume (Alt+5 turns it on)"
+  "Volumen de la entrada externa (doble clic o Alt+5 la enciende)": "External input volume (double-click or Alt+5 turns it on)"
 }

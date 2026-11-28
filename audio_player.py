@@ -1837,7 +1837,7 @@ class AudioPlayer(QMainWindow):
     def _sync_input_ui(self, was: bool):
         running = self.input_monitor.running
         self.input_action.setChecked(running)
-        self.input_dial.setEnabled(running)
+        self.input_dial.set_inactive(not running)
         self.update_status()
         if self._lyrics_fullscreen and running != was:
             self._show_fs_track_toast("input", not running)
@@ -2081,8 +2081,12 @@ class AudioPlayer(QMainWindow):
         self.input_dial.setFixedSize(80, 80)
         self.input_dial.setNotchesVisible(True)
         self.input_dial.value_point_size = 10
-        self.input_dial.setEnabled(False)  # solo con la entrada encendida (_sync_input_ui)
-        self.input_dial.setToolTip(tr("Volumen de la entrada externa (Alt+5 la enciende)"))
+        # Gris e inmóvil con la entrada apagada (_sync_input_ui); doble clic la enciende/apaga
+        self.input_dial.set_inactive(True)
+        self.input_dial.doubleClicked.connect(
+            lambda: self.set_input_enabled(not self.input_monitor.running))
+        self.input_dial.setToolTip(
+            tr("Volumen de la entrada externa (doble clic o Alt+5 la enciende)"))
         self.input_dial.valueChanged.connect(
             lambda v: self.apply_input_config(gain=v / 100.0))
 

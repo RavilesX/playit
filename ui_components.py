@@ -106,6 +106,8 @@ class TitleBar(QWidget):
 
 
 class CustomDial(QDial):
+    doubleClicked = pyqtSignal()
+
     VALUE_COLOR = QColor("#F88FFF")  # rosa del tema (estilos.css)
     VALUE_TIMEOUT_MS = 2000
     DISABLED_OPACITY = 0.5
@@ -121,6 +123,10 @@ class CustomDial(QDial):
         # interacción del usuario (arrastre/rueda/teclado), no con el
         # setValue programático del arranque
         self._show_value = False
+        # Inactiva: gris y sin responder a arrastre/rueda/teclado, pero escucha el doble
+        # clic (deshabilitada de verdad, Qt no le entregaría ningún clic)
+        self._inactive = False
+        self._value_before_press = None
         self.value_point_size = 16  # número del centro; los diales chicos lo bajan
         self._value_timer = QTimer(self)
         self._value_timer.setSingleShot(True)
@@ -129,18 +135,62 @@ class CustomDial(QDial):
         self.sliderMoved.connect(self._on_user_change)
         self.actionTriggered.connect(self._on_user_change)
 
+    def _apply_dimmed(self):
+        # Gris y atenuado: solo con opacidad, el neón del anillo sobre el fondo oscuro se
+        # seguía viendo encendido
+        if self.isEnabled() and not self._inactive:
+            self.setGraphicsEffect(None)
+        else:
+            effect = QGraphicsColorizeEffect(self)
+            effect.setColor(self.DISABLED_COLOR)
+            effect.setStrength(1.0)
+            self.setGraphicsEffect(effect)
+        self.update()
+
+    def set_inactive(self, inactive: bool):
+        self._inactive = bool(inactive)
+        self._apply_dimmed()
+
+    def is_inactive(self) -> bool:
+        return self._inactive
+
     def changeEvent(self, event):
-        # Deshabilitado = gris y atenuado: solo con opacidad, el neón del anillo sobre el
-        # fondo oscuro se seguía viendo encendido
         if event.type() == QEvent.Type.EnabledChange:
-            if self.isEnabled():
-                self.setGraphicsEffect(None)
-            else:
-                effect = QGraphicsColorizeEffect(self)
-                effect.setColor(self.DISABLED_COLOR)
-                effect.setStrength(1.0)
-                self.setGraphicsEffect(effect)
+            self._apply_dimmed()
         super().changeEvent(event)
+
+    def mousePressEvent(self, event):
+        if self._inactive:
+            event.ignore()
+            return
+        self._value_before_press = self.value()
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        # El primer clic del doble clic ya movió la perilla al punto clicado: deshacerlo
+        if self._value_before_press is not None and not self._inactive:
+            self.setValue(self._value_before_press)
+        self._value_before_press = None
+        self.doubleClicked.emit()
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if self._inactive:
+            event.ignore()
+            return
+        super().mouseMoveEvent(event)
+
+    def wheelEvent(self, event):
+        if self._inactive:
+            event.ignore()
+            return
+        super().wheelEvent(event)
+
+    def keyPressEvent(self, event):
+        if self._inactive:
+            event.ignore()
+            return
+        super().keyPressEvent(event)
 
     def _on_user_change(self, _value):
         self._show_value = True
@@ -154,7 +204,7 @@ class CustomDial(QDial):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        if not self.isEnabled():  # los pixmaps no se atenúan solos
+        if not self.isEnabled() or self._inactive:  # los pixmaps no se atenúan solos
             painter.setOpacity(self.DISABLED_OPACITY)
         # Dibujar fondo escalado proporcionalmente
         bg_scaled = self.background.scaled(

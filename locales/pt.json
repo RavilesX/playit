@@ -404,5 +404,5 @@
   "Entrada del sistema: {name}": "Entrada do sistema: {name}",
   "«Entrada del sistema» sigue la que elijas en la configuración de sonido. Si conectas otra interfaz, pulsa «Actualizar lista».": "“Entrada do sistema” segue a que você escolher nas configurações de som. Se conectar outra interface, clique em “Atualizar lista”.",
   "{name} (no conectado)": "{name} (não conectado)",
-  "Volumen de la entrada externa (Alt+5 la enciende)": "Volume da entrada externa (Alt+5 a liga)"
+  "Volumen de la entrada externa (doble clic o Alt+5 la enciende)": "Volume da entrada externa (clique duplo ou Alt+5 a liga)"
 }
