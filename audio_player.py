@@ -57,7 +57,8 @@ from dialogs import (
     UpdateDialog, CorrectSongDialog, SongInfoDialog, RemotePairDialog,
     PlaybackQueueDialog, ExternalInputDialog,
 )
-from audio_input import DEFAULT_BLOCKSIZE, DEFAULT_GAIN, InputMonitor, system_input_only
+from audio_input import (DEFAULT_BLOCKSIZE, DEFAULT_GAIN, PIPEWIRE, InputMonitor,
+                         system_input_only)
 from remote_server import RemoteBridge, RemoteServer
 from lazy_resources import (LazyAudioManager, LazyImageManager, LazyLyricsManager,
                             LazyPlaylistLoader, get_song_duration,
@@ -161,15 +162,21 @@ class AudioPlayer(QMainWindow):
         # latencia, ver audio_input.py. Arranca siempre apagada (acople con bocinas).
         self.input_cfg = {**self.INPUT_DEFAULTS,
                           **(load_settings().get("external_input") or {})}
-        if self.input_cfg["device"] is not None and system_input_only():
-            # Guardado antes de ocultar los hw:X,Y en Linux (ver system_input_only)
-            self.input_cfg.update(device=None, hostapi=None)
+        if (self.input_cfg["device"] is not None and self.input_cfg["hostapi"] != PIPEWIRE
+                and system_input_only()):
+            # Un hw:X,Y guardado antes de que Linux pasara a fuentes de PipeWire
+            self.input_cfg.update(device=None, hostapi=None, label=None)
         self.input_monitor = InputMonitor(on_stopped=self.input_lost.emit)
         self.input_lost.connect(self._on_input_lost)
         # Sin canción sonando, el visualizador se alimenta solo de la entrada
         self._input_viz_timer = QTimer(self)
         self._input_viz_timer.setInterval(33)
         self._input_viz_timer.timeout.connect(self._feed_input_visualizer)
+        # Vigía: un stream que se queda sin datos no siempre termina (on_stopped no llega)
+        self._input_watchdog = QTimer(self)
+        self._input_watchdog.setInterval(self.INPUT_WATCHDOG_MS)
+        self._input_watchdog.timeout.connect(self._check_input_alive)
+        self._input_stalls = 0
 
         # Búsqueda en playlist
         self._search_query = ""
@@ -1757,8 +1764,10 @@ class AudioPlayer(QMainWindow):
     # ──────────────────────────────────────────────────────────────────────
     # Se persiste nombre + hostapi del dispositivo, nunca el índice (cambia al
     # conectar/desconectar USB). device None = entrada por defecto del SO.
-    INPUT_DEFAULTS = {"device": None, "hostapi": None, "channels": [0], "stereo": False,
-                      "gain": DEFAULT_GAIN, "blocksize": DEFAULT_BLOCKSIZE}
+    INPUT_DEFAULTS = {"device": None, "hostapi": None, "label": None, "channels": [0],
+                      "stereo": False, "gain": DEFAULT_GAIN, "blocksize": DEFAULT_BLOCKSIZE}
+    INPUT_WATCHDOG_MS = 1000
+    INPUT_STALL_LIMIT = 2  # ~2 s sin que corra el callback = entrada perdida
 
     def show_input_dialog(self):
         dialog = ExternalInputDialog(self)
@@ -1807,10 +1816,13 @@ class AudioPlayer(QMainWindow):
         if self.playback_state != "Activa":
             self.analyzer.configure(int(mon.samplerate))
         self._input_viz_timer.start()
+        self._input_stalls = 0
+        self._input_watchdog.start()
 
     def _stop_input(self):
         self.input_monitor.stop()
         self._input_viz_timer.stop()
+        self._input_watchdog.stop()
         if self.playback_state != "Activa":
             self.visualizer.clear()
             if self._fs_visualizer is not None:
@@ -1828,7 +1840,8 @@ class AudioPlayer(QMainWindow):
         self._stop_input()
         self._sync_input_ui(was)
         if isinstance(error, LookupError):
-            text = tr("«{name}» no está conectado.").format(name=error.args[0])
+            name = self.input_cfg.get("label") or error.args[0]
+            text = tr("«{name}» no está conectado.").format(name=name)
         else:
             text = tr("No se pudo abrir la entrada:\n{error}").format(error=error)
         styled_message_box(self, tr("Entrada externa"), text, QMessageBox.Icon.Critical)
@@ -1839,6 +1852,16 @@ class AudioPlayer(QMainWindow):
         self._sync_input_ui(True)
         self.show_status_message(
             tr("Se perdió la entrada externa (¿se desconectó el dispositivo?)"))
+
+    def _check_input_alive(self):
+        if not self.input_monitor.running:
+            return
+        if self.input_monitor.advancing():
+            self._input_stalls = 0
+            return
+        self._input_stalls += 1
+        if self._input_stalls >= self.INPUT_STALL_LIMIT:
+            self._on_input_lost()
 
     def _warn_input_feedback_once(self):
         if load_settings().get("input_feedback_warned"):

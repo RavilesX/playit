@@ -10,8 +10,8 @@ import dialogs
 
 from test_audio_input import FakeStream, fake_query, launch_in_thread
 
-DEVICES = [{"index": 0, "name": "AudioBox", "hostapi": "ALSA", "channels": 4,
-            "samplerate": 44100.0}]
+DEVICES = [{"index": 0, "name": "AudioBox", "label": "AudioBox [ALSA]", "hostapi": "ALSA",
+            "channels": 4}]
 
 
 @pytest.fixture
@@ -27,6 +27,8 @@ def env(player, monkeypatch):
     monkeypatch.setattr(audio_input.sd, "query_hostapis", lambda: [{"name": "ALSA"}])
     monkeypatch.setattr(audio_input, "_reinit_portaudio", lambda: None)
     monkeypatch.setattr(audio_input.InputMonitor, "_launch", launch_in_thread)
+    # sin pactl real ni `pactl subscribe` de la máquina en los tests
+    monkeypatch.setattr(audio_input, "system_input_only", lambda: False)
     monkeypatch.setattr(dialogs, "list_input_devices", lambda: DEVICES)
     monkeypatch.setattr(dialogs, "system_input_only", lambda: False)
     monkeypatch.setattr(dialogs, "system_input_info", lambda: None)
@@ -128,18 +130,40 @@ def test_route_labels():
     assert dialogs.input_route_label((0, 1), False) == "Entradas 1+2 (mono, suma)"
 
 
-def test_dialog_system_input_mode(env, qtbot, monkeypatch):
-    """Linux + PipeWire: una sola opción con el nombre y los canales reales, y lo guardado
-    de antes (hw:X,Y) se migra a la entrada del sistema."""
+def test_dialog_pipewire_sources(env, qtbot, monkeypatch):
+    """Linux + PipeWire: la entrada del sistema más cada fuente, con nombre y canales reales;
+    elegir una guarda node.name + etiqueta, y una elegida pero desconectada se conserva."""
     player, saved = env
-    monkeypatch.setattr(dialogs, "list_input_devices", lambda: [])
+    sources = [{"index": None, "name": "alsa_input.usb-UMC", "label": "UMC404HD 192k",
+                "hostapi": "PipeWire", "channels": 4}]
+    monkeypatch.setattr(dialogs, "list_input_devices", lambda: sources)
     monkeypatch.setattr(dialogs, "system_input_only", lambda: True)
-    monkeypatch.setattr(dialogs, "system_input_info", lambda: ("AudioBox 44 VSL", 4))
-    player.input_cfg.update(device="AudioBox 44 VSL: USB Audio (hw:2,0)", hostapi="ALSA")
+    monkeypatch.setattr(dialogs, "system_input_info", lambda: ("Laptop mic", 2))
     dlg = dialogs.ExternalInputDialog(player)
     qtbot.addWidget(dlg)
-    assert dlg.device_combo.count() == 1
-    assert "AudioBox 44 VSL" in dlg.device_combo.itemText(0)
-    assert saved["external_input"]["device"] is None
+    assert dlg.device_combo.count() == 2
+    assert "Laptop mic" in dlg.device_combo.itemText(0)
+    assert len(dlg.meters) == 2
+    dlg.device_combo.setCurrentIndex(1)
+    cfg = saved["external_input"]
+    assert (cfg["device"], cfg["hostapi"], cfg["label"]) == (
+        "alsa_input.usb-UMC", "PipeWire", "UMC404HD 192k")
     assert len(dlg.meters) == 4 and dlg.channel_combo.count() == 8  # 4 mono + 2 pares x2
     dlg.reject()
+
+    monkeypatch.setattr(dialogs, "list_input_devices", lambda: [])  # USB desconectado
+    dlg = dialogs.ExternalInputDialog(player)
+    qtbot.addWidget(dlg)
+    assert dlg.device_combo.count() == 2
+    assert "UMC404HD 192k" in dlg.device_combo.currentText()
+    assert saved["external_input"]["device"] == "alsa_input.usb-UMC"  # no se pierde
+    dlg.reject()
+
+
+def test_watchdog_reports_stalled_input(env):
+    player, saved = env
+    player.set_input_enabled(True)
+    for _ in range(1 + player.INPUT_STALL_LIMIT):  # el callback no corre nunca
+        player._check_input_alive()
+    assert not player.input_monitor.running and not player.input_action.isChecked()
+    assert not player._input_watchdog.isActive()

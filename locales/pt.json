@@ -402,5 +402,6 @@
   "Se perdió la entrada externa (¿se desconectó el dispositivo?)": "A entrada externa foi perdida (o dispositivo foi desconectado?)",
   "Usa audífonos: con bocinas, un micrófono se acopla.\nSi tu interfaz tiene perilla Mixer o Direct Monitor, llévala hacia la computadora (USB / Playback / VSL) para oír solo esta mezcla.": "Use fones de ouvido: com caixas de som, um microfone realimenta.\nSe sua interface tem botão Mixer ou Direct Monitor, gire-o para o computador (USB / Playback / VSL) para ouvir só esta mixagem.",
   "Entrada del sistema: {name}": "Entrada do sistema: {name}",
-  "La entrada se elige en la configuración de sonido del sistema, igual que la salida. Después pulsa «Actualizar lista».": "A entrada é escolhida nas configurações de som do sistema, igual à saída. Depois clique em “Atualizar lista”."
+  "«Entrada del sistema» sigue la que elijas en la configuración de sonido. Si conectas otra interfaz, pulsa «Actualizar lista».": "“Entrada do sistema” segue a que você escolher nas configurações de som. Se conectar outra interface, clique em “Atualizar lista”.",
+  "{name} (no conectado)": "{name} (não conectado)"
 }

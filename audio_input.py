@@ -20,6 +20,7 @@ corre en el hilo de PortAudio con ~3 ms de plazo. Este módulo no debe importar 
 import json
 import logging
 import multiprocessing as mp
+import os
 import queue
 import shutil
 import subprocess
@@ -60,11 +61,13 @@ def system_input_only() -> bool:
         return False
 
 
-def system_input_info() -> tuple[str, int] | None:
-    """Nombre y canales reales de la fuente por defecto de PipeWire/Pulse (vía `pactl`).
+# hostapi con que se guardan las fuentes de PipeWire (no es un hostapi de PortAudio)
+PIPEWIRE = "PipeWire"
 
-    PortAudio solo ve un "default" de 64 canales; esto dice que es la AudioBox y que tiene 4.
-    None si no hay `pactl` o falla."""
+
+def _pactl_sources() -> tuple[str, list[tuple[str, str, int]]] | None:
+    """(fuente por defecto, [(node.name, descripción, canales)]) de PipeWire/Pulse vía
+    `pactl`, sin los monitores de las salidas. None si no hay `pactl` o falla."""
     if not sys.platform.startswith("linux") or not shutil.which("pactl"):
         return None
     try:
@@ -75,25 +78,45 @@ def system_input_info() -> tuple[str, int] | None:
     except Exception as e:
         logger.debug("pactl no disponible: %s", e)
         return None
+    out = []
     for src in sources:
-        if src.get("name") != default:
-            continue
+        name = src.get("name") or ""
         props = src.get("properties") or {}
+        if not name or name.endswith(".monitor") or props.get("device.class") == "monitor":
+            continue
         desc = src.get("description")
         if not desc or desc == "(null)":
-            desc = props.get("device.description") or props.get("node.nick") or default
+            desc = props.get("device.description") or props.get("node.nick") or name
         n = len([c for c in str(src.get("channel_map", "")).split(",") if c])
-        return desc, max(1, min(n, MAX_INPUT_CHANNELS))
+        out.append((name, desc, max(1, min(n, MAX_INPUT_CHANNELS))))
+    return default, out
+
+
+def system_input_info() -> tuple[str, int] | None:
+    """Nombre y canales reales de la fuente por defecto de PipeWire/Pulse.
+
+    PortAudio solo ve un "default" de 64 canales; esto dice que es la AudioBox y que tiene 4."""
+    info = _pactl_sources()
+    if info is None:
+        return None
+    default, sources = info
+    for name, desc, n in sources:
+        if name == default:
+            return desc, n
     return None
 
 
 def list_input_devices() -> list[dict]:
-    """Dispositivos con entrada, como `{index, name, hostapi, channels, samplerate}`.
+    """Dispositivos con entrada, como `{index, name, label, hostapi, channels}`.
 
-    Vacía en Linux con servidor de sonido (`system_input_only`): ahí la única opción es la
-    entrada del sistema."""
+    En Linux con servidor de sonido (`system_input_only`) son las fuentes de PipeWire
+    (`hostapi` = PIPEWIRE, `name` = node.name): PortAudio no las ve por separado, y el
+    proceso de la entrada las abre por el dispositivo "default" apuntando la captura con
+    `PIPEWIRE_NODE` (ver `_try_open`)."""
     if system_input_only():
-        return []
+        info = _pactl_sources()
+        return [{"index": None, "name": name, "label": desc, "hostapi": PIPEWIRE,
+                 "channels": n} for name, desc, n in (info[1] if info else [])]
     apis = sd.query_hostapis()
     out = []
     for i, d in enumerate(sd.query_devices()):
@@ -102,8 +125,8 @@ def list_input_devices() -> list[dict]:
                 "index": i,
                 "name": d["name"],
                 "hostapi": apis[d["hostapi"]]["name"],
+                "label": f"{d['name']} [{apis[d['hostapi']]['name']}]",
                 "channels": min(d["max_input_channels"], MAX_INPUT_CHANNELS),
-                "samplerate": d["default_samplerate"],
             })
     return out
 
@@ -245,12 +268,76 @@ def _open_stream(core, device, chans, stereo, blocksize, latency, finished):
         return _try_open(core, device, chans, stereo, blocksize, latency, finished)
 
 
+def _select_pipewire_source(name: str | None) -> None:
+    """Apunta la captura del plugin ALSA de PipeWire a una fuente concreta (o la suelta).
+
+    El plugin lee PIPEWIRE_NODE al abrir; también la aplica a la reproducción, pero un sink
+    no puede tomar una fuente como destino y la salida cae en la del sistema (probado con
+    pw-link). Solo toca el entorno de este proceso: la canción no se entera.
+    No sirve `node.dont-reconnect` (PIPEWIRE_ALSA) para que, al desaparecer la fuente,
+    PipeWire no mude la captura al mic de la laptop: también le prohíbe a la salida caer en
+    la del sistema y PortAudio no logra abrirla. De eso se encarga `_SourceWatcher`."""
+    if name is None:
+        os.environ.pop("PIPEWIRE_NODE", None)
+    else:
+        os.environ["PIPEWIRE_NODE"] = name
+
+
+class _SourceWatcher:
+    """Avisa (`on_gone(self)`) si desaparece la fuente de PipeWire que se está capturando.
+
+    Al desconectar el USB, PipeWire muda la captura a la entrada por defecto (el mic de la
+    laptop) y la salida a las bocinas: acople. Escucha `pactl subscribe` (eventos, sin
+    sondeo) y ante cada fuente quitada relee la lista. Corre en el proceso de la entrada."""
+
+    def __init__(self, name: str, on_gone, popen=subprocess.Popen):
+        self.name = name
+        self._on_gone = on_gone
+        self._stopped = False
+        self._proc = popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True)
+        threading.Thread(target=self._run, daemon=True, name="PlayIt-fuente").start()
+
+    def _run(self):
+        for line in self._proc.stdout:
+            if self._stopped:
+                return
+            if "'remove' on source" in line and not self._exists():
+                if not self._stopped:
+                    self._on_gone(self)
+                return
+
+    def _exists(self) -> bool:
+        info = _pactl_sources()
+        return info is None or self.name in [n for n, _, _ in info[1]]
+
+    def stop(self):
+        self._stopped = True
+        try:
+            self._proc.terminate()
+        except Exception:
+            pass
+
+
 def _try_open(core, device, chans, stereo, blocksize, latency, finished):
     idx = None
-    if device is not None:
-        idx = find_device(*device)
-        if idx is None:
+    watched = None  # fuente de PipeWire a vigilar (_SourceWatcher)
+    if device is not None and device[1] == PIPEWIRE:
+        info = _pactl_sources()
+        if info is not None and device[0] not in [n for n, _, _ in info[1]]:
+            # Si no existe, PipeWire caería callado en la entrada por defecto
             raise LookupError(device[0])
+        _select_pipewire_source(device[0])
+        watched = device[0]
+    else:
+        _select_pipewire_source(None)
+        if device is None and system_input_only():
+            info = _pactl_sources()
+            watched = info[0] if info else None
+        if device is not None:
+            idx = find_device(*device)
+            if idx is None:
+                raise LookupError(device[0])
     info = sd.query_devices(idx, "input")
     out_info = sd.query_devices(None, "output")
     # Todos los canales del dispositivo: abrir solo uno deja que PipeWire haga downmix
@@ -265,7 +352,8 @@ def _try_open(core, device, chans, stereo, blocksize, latency, finished):
         callback=core.callback, finished_callback=finished)
     stream.start()
     lin, lout = stream.latency
-    return stream, n_in, float(stream.samplerate), (lin + lout) * 1000.0, info["name"]
+    return (stream, n_in, float(stream.samplerate), (lin + lout) * 1000.0, info["name"],
+            watched)
 
 
 def _worker_main(conn, ctrl, buf):
@@ -273,7 +361,9 @@ def _worker_main(conn, ctrl, buf):
     muere solo (USB desconectado). Termina si la app muere (EOF en el Pipe)."""
     core = MonitorCore(ctrl, buf)
     send_lock = threading.Lock()  # finished_callback llega desde el hilo de PortAudio
-    state = {"stream": None, "stopping": False}
+    # close() también lo llama el hilo de _SourceWatcher
+    state_lock = threading.RLock()
+    state = {"stream": None, "stopping": False, "watch": None}
 
     def send(*msg):
         with send_lock:
@@ -287,15 +377,27 @@ def _worker_main(conn, ctrl, buf):
             send("lost")
 
     def close():
-        stream, state["stream"] = state["stream"], None
-        if stream is None:
-            return
-        state["stopping"] = True
-        try:
-            stream.stop()
-            stream.close()
-        except Exception:
-            pass
+        with state_lock:
+            watch, state["watch"] = state["watch"], None
+            if watch is not None:
+                watch.stop()
+            stream, state["stream"] = state["stream"], None
+            if stream is None:
+                return
+            state["stopping"] = True
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+
+    def source_gone(watch):
+        with state_lock:
+            if state["watch"] is not watch:
+                return  # aviso de un stream que ya se cerró
+            core.ctrl[_NROUTE] = 0  # silencio ya, antes de que suene el mic de la laptop
+            close()
+        send("lost")
 
     while True:
         try:
@@ -307,7 +409,7 @@ def _worker_main(conn, ctrl, buf):
             close()
             state["stopping"] = False
             try:
-                stream, n_in, sr, lat_ms, name = _open_stream(core, *msg[1:], finished)
+                stream, n_in, sr, lat_ms, name, watched = _open_stream(core, *msg[1:], finished)
             except LookupError as e:
                 send("error", "lookup", str(e.args[0]))
             except ValueError as e:
@@ -315,7 +417,13 @@ def _worker_main(conn, ctrl, buf):
             except Exception as e:
                 send("error", "portaudio", str(e))
             else:
-                state["stream"] = stream
+                with state_lock:
+                    state["stream"] = stream
+                    if watched:
+                        try:
+                            state["watch"] = _SourceWatcher(watched, source_gone)
+                        except OSError:  # sin pactl: sin vigilancia
+                            pass
                 send("started", n_in, sr, lat_ms, name)
         elif cmd == "stop":
             close()
@@ -348,6 +456,7 @@ class InputMonitor:
         self._worker = None
         self._replies: queue.Queue = queue.Queue()
         self._running = False
+        self._last_tap_pos = -1.0
         self.channels = 0
         self.samplerate = 0.0
         self._latency_ms = 0.0
@@ -403,6 +512,15 @@ class InputMonitor:
         orden. Para el visualizador: se suma a lo que ve el analizador, nunca a lo que suena."""
         return self._core.read_tap(n)
 
+    def advancing(self) -> bool:
+        """¿El callback corrió desde la última llamada? Para el vigía de la app: un stream que
+        se queda sin datos (fuente de PipeWire desaparecida con dont-reconnect) no siempre
+        termina, así que `on_stopped` no llega."""
+        pos = float(self._core.ctrl[_TAP_POS])
+        moved = pos != self._last_tap_pos
+        self._last_tap_pos = pos
+        return moved
+
     # ── Ciclo de vida ────────────────────────────────────────────────────
     def start(self, device: tuple[str, str] | None, chans, stereo: bool = False,
               blocksize: int = DEFAULT_BLOCKSIZE, latency: float = DEFAULT_LATENCY_S) -> None:
@@ -416,6 +534,7 @@ class InputMonitor:
              float(latency)), self.START_TIMEOUT_S)
         if reply[0] == "started":
             _, self.channels, self.samplerate, self._latency_ms, name = reply
+            self._last_tap_pos = -1.0
             self._running = True
             logger.info("Entrada externa: %s, canales %s%s, bloque %d, latencia %.1f ms",
                         name, [c + 1 for c in chans], " estéreo" if stereo else "",

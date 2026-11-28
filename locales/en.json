@@ -402,5 +402,6 @@
   "Se perdió la entrada externa (¿se desconectó el dispositivo?)": "External input lost (was the device unplugged?)",
   "Usa audífonos: con bocinas, un micrófono se acopla.\nSi tu interfaz tiene perilla Mixer o Direct Monitor, llévala hacia la computadora (USB / Playback / VSL) para oír solo esta mezcla.": "Use headphones: with speakers, a microphone will feed back.\nIf your interface has a Mixer or Direct Monitor knob, turn it toward the computer (USB / Playback / VSL) to hear only this mix.",
   "Entrada del sistema: {name}": "System input: {name}",
-  "La entrada se elige en la configuración de sonido del sistema, igual que la salida. Después pulsa «Actualizar lista».": "The input is chosen in the system sound settings, just like the output. Then press “Refresh list”."
+  "«Entrada del sistema» sigue la que elijas en la configuración de sonido. Si conectas otra interfaz, pulsa «Actualizar lista».": "“System input” follows the one you pick in the sound settings. If you plug in another interface, press “Refresh list”.",
+  "{name} (no conectado)": "{name} (not connected)"
 }

@@ -169,6 +169,8 @@ def fake_sd(monkeypatch):
     monkeypatch.setattr(audio_input.sd, "query_hostapis", lambda: [{"name": "ALSA"}])
     monkeypatch.setattr(audio_input, "_reinit_portaudio", lambda: None)
     monkeypatch.setattr(InputMonitor, "_launch", launch_in_thread)
+    # sin pactl real ni `pactl subscribe` de la máquina en los tests
+    monkeypatch.setattr(audio_input, "system_input_only", lambda: False)
     return FakeStream
 
 
@@ -298,7 +300,13 @@ def test_linux_sound_server_hides_direct_devices(monkeypatch):
         {"name": "AudioBox 44 VSL: USB Audio (hw:2,0)", "max_input_channels": 4},
         {"name": "pipewire", "max_input_channels": 64}])
     assert audio_input.system_input_only()
-    assert audio_input.list_input_devices() == []
+    monkeypatch.setattr(audio_input, "_pactl_sources", lambda: (
+        "mic", [("mic", "Laptop", 2), ("alsa_input.usb-UMC", "UMC404HD 192k", 4)]))
+    # en vez de los hw:X,Y de PortAudio, las fuentes de PipeWire
+    assert audio_input.list_input_devices() == [
+        {"index": None, "name": "mic", "label": "Laptop", "hostapi": "PipeWire", "channels": 2},
+        {"index": None, "name": "alsa_input.usb-UMC", "label": "UMC404HD 192k",
+         "hostapi": "PipeWire", "channels": 4}]
     monkeypatch.setattr(audio_input.sys, "platform", "win32")
     assert not audio_input.system_input_only()
 
@@ -310,7 +318,9 @@ def test_system_input_info_parses_pactl(monkeypatch):
         {"name": "laptop_mic", "description": "Mic", "channel_map": "front-left,front-right"},
         {"name": "alsa_input.usb-AudioBox", "description": None, "properties":
          {"device.description": "AudioBox 44 VSL"},
-         "channel_map": "front-left,front-right,rear-left,rear-right"}]
+         "channel_map": "front-left,front-right,rear-left,rear-right"},
+        {"name": "alsa_output.usb-AudioBox.monitor", "description": "Monitor",
+         "channel_map": "front-left,front-right"}]
 
     def run(cmd, **kw):
         out = "alsa_input.usb-AudioBox\n" if "get-default-source" in cmd else json.dumps(sources)
@@ -320,6 +330,8 @@ def test_system_input_info_parses_pactl(monkeypatch):
     monkeypatch.setattr(audio_input.shutil, "which", lambda _: "/usr/bin/pactl")
     monkeypatch.setattr(audio_input.subprocess, "run", run)
     assert audio_input.system_input_info() == ("AudioBox 44 VSL", 4)
+    _, names = audio_input._pactl_sources()
+    assert [n for n, _, _ in names] == ["laptop_mic", "alsa_input.usb-AudioBox"]  # sin monitores
     monkeypatch.setattr(audio_input.shutil, "which", lambda _: None)
     assert audio_input.system_input_info() is None
 
@@ -335,3 +347,89 @@ def test_reinit_only_when_open_fails(monitor, fake_sd, monkeypatch):
     with pytest.raises(ValueError):
         monitor.start(None, (9,))
     assert reinits == [1]  # un ruteo imposible no se arregla releyendo
+
+
+def test_pipewire_source_targets_capture_only_in_worker(monitor, fake_sd, monkeypatch):
+    """Una fuente de PipeWire se abre por "default" con PIPEWIRE_NODE;
+    una que no existe falla en vez de caer callada en la entrada por defecto."""
+    import os
+    monkeypatch.delenv("PIPEWIRE_NODE", raising=False)
+    monkeypatch.delenv("PIPEWIRE_ALSA", raising=False)
+    monkeypatch.setattr(audio_input, "_pactl_sources",
+                        lambda: ("mic", [("mic", "Laptop", 2), ("umc", "UMC404HD", 4)]))
+    monkeypatch.setattr(audio_input, "_SourceWatcher", lambda name, on_gone: None)
+    monitor.start(("umc", "PipeWire"), (0,))
+    assert fake_sd.instances[-1].kw["device"] == (None, None)
+    assert os.environ["PIPEWIRE_NODE"] == "umc"
+    with pytest.raises(LookupError):
+        monitor.start(("umc-desconectada", "PipeWire"), (0,))
+    monitor.start(None, (0,))  # entrada del sistema: suelta la fuente fijada
+    assert "PIPEWIRE_NODE" not in os.environ
+
+
+def test_advancing_detects_stalled_callback(monitor, fake_sd):
+    monitor.start(None, (0,))
+    s = fake_sd.instances[-1]
+    assert monitor.advancing()  # primera lectura tras arrancar
+    assert not monitor.advancing()  # sin callbacks: quieto
+    s.block(np.zeros((128, 8), dtype=np.float32))
+    assert monitor.advancing()
+
+
+class FakePactl:
+    """`pactl subscribe` falso: entrega las líneas dadas y termina."""
+
+    def __init__(self, lines):
+        self.stdout = iter(lines)
+        self.terminated = False
+
+    def terminate(self):
+        self.terminated = True
+
+
+def _watch(monkeypatch, lines, present):
+    import threading
+    monkeypatch.setattr(audio_input, "_pactl_sources",
+                        lambda: ("x", [(n, n, 2) for n in present]))
+    gone = threading.Event()
+    w = audio_input._SourceWatcher("umc", lambda watcher: gone.set(),
+                                   popen=lambda *a, **k: FakePactl(lines))
+    return w, gone
+
+
+def test_source_watcher_fires_only_when_its_source_goes(monkeypatch):
+    w, gone = _watch(monkeypatch, ["Event 'remove' on source #12\n"], present=["umc", "mic"])
+    assert not gone.wait(0.3)  # se quitó otra fuente: la nuestra sigue
+    w, gone = _watch(monkeypatch, ["Event 'new' on source #13\n",
+                                   "Event 'remove' on source #12\n"], present=["mic"])
+    assert gone.wait(2)
+    w, gone = _watch(monkeypatch, [], present=[])
+    w.stop()
+    assert w._proc.terminated and not gone.wait(0.2)
+
+
+def test_worker_silences_and_reports_when_source_goes(monitor, fake_sd, monkeypatch):
+    """Fuente desconectada: el proceso calla la salida al instante, cierra y avisa."""
+    import time
+    watchers = []
+
+    class W:
+        def __init__(self, name, on_gone):
+            self.on_gone = on_gone
+            self.stopped = False
+            watchers.append(self)
+
+        def stop(self):
+            self.stopped = True
+
+    monkeypatch.setattr(audio_input, "_SourceWatcher", W)
+    monkeypatch.setattr(audio_input, "_pactl_sources", lambda: ("mic", [("umc", "UMC", 4)]))
+    monitor.start(("umc", "PipeWire"), (0,))
+    watchers[0].on_gone(watchers[0])
+    for _ in range(200):
+        if monitor.lost_calls:
+            break
+        time.sleep(0.01)
+    assert monitor.lost_calls == [1] and not monitor.running
+    assert fake_sd.instances[-1].closed and watchers[0].stopped
+    assert monitor.route == ((), False)  # NROUTE = 0: el callback calla

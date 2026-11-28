@@ -1752,8 +1752,8 @@ class ExternalInputDialog(BaseDialog):
         "Si tu interfaz tiene perilla Mixer o Direct Monitor, llévala hacia la "
         "computadora (USB / Playback / VSL) para oír solo esta mezcla."
     )
-    SYSTEM_HINT = N_("La entrada se elige en la configuración de sonido del sistema, "
-                     "igual que la salida. Después pulsa «Actualizar lista».")
+    SYSTEM_HINT = N_("«Entrada del sistema» sigue la que elijas en la configuración de "
+                     "sonido. Si conectas otra interfaz, pulsa «Actualizar lista».")
 
     def __init__(self, player):
         super().__init__(player, tr("Entrada externa"), (440, 600))
@@ -1882,17 +1882,22 @@ class ExternalInputDialog(BaseDialog):
         self.device_combo.addItem(label, None)
         for d in list_input_devices():
             self.device_combo.addItem(
-                f"{d['name']} [{d['hostapi']}] · {d['channels']} ch",
-                (d["name"], d["hostapi"], d["channels"]))
+                f"{d['label']} · {d['channels']} ch",
+                (d["name"], d["hostapi"], d["channels"], d["label"]))
         sel = 0
         for i in range(1, self.device_combo.count()):
-            name, api, _ = self.device_combo.itemData(i)
+            name, api = self.device_combo.itemData(i)[:2]
             if (name, api) == (cfg["device"], cfg["hostapi"]):
                 sel = i
+        if sel == 0 and cfg["device"] is not None:
+            # Elegida pero desconectada: se conserva (al reconectarla vuelve a servir)
+            label = cfg.get("label") or cfg["device"]
+            n = max(2, max(cfg["channels"]) + 1)
+            self.device_combo.addItem(tr("{name} (no conectado)").format(name=label),
+                                      (cfg["device"], cfg["hostapi"], n, cfg.get("label")))
+            sel = self.device_combo.count() - 1
         self.device_combo.setCurrentIndex(sel)
         self.device_combo.blockSignals(False)
-        if sel == 0 and cfg["device"] is not None:  # lo guardado ya no está en la lista
-            self.player.apply_input_config(device=None, hostapi=None)
         self._fill_channels()
 
     def _device_channels(self) -> int:
@@ -1928,8 +1933,8 @@ class ExternalInputDialog(BaseDialog):
     # ── Eventos ──────────────────────────────────────────────────────────
     def _on_device_changed(self, _):
         data = self.device_combo.currentData()
-        name, api = (data[0], data[1]) if data else (None, None)
-        self.player.apply_input_config(device=name, hostapi=api)
+        name, api, _, label = data if data else (None, None, None, None)
+        self.player.apply_input_config(device=name, hostapi=api, label=label)
         self._fill_channels()
 
     def _on_channels_changed(self, _):
