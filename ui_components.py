@@ -21,7 +21,7 @@ from PyQt6.QtGui import (QPixmap, QPainter, QIcon, QColor, QFont, QPalette, QPen
                          QLinearGradient, QFontMetricsF)
 from PyQt6.QtWidgets import (QWidget, QHBoxLayout, QLabel, QPushButton, QDial,
                              QApplication, QStyle, QStyledItemDelegate,
-                             QStyleOptionViewItem)
+                             QStyleOptionViewItem, QGraphicsColorizeEffect)
 from resources import resource_path,bg_image
 from chords import (DISPLAY_MIN_CHORD_S, chord_index_at, format_chord, format_key,
                     guitar_voicing, hide_short_chords)
@@ -108,6 +108,8 @@ class TitleBar(QWidget):
 class CustomDial(QDial):
     VALUE_COLOR = QColor("#F88FFF")  # rosa del tema (estilos.css)
     VALUE_TIMEOUT_MS = 2000
+    DISABLED_OPACITY = 0.5
+    DISABLED_COLOR = QColor(110, 110, 120)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -119,12 +121,26 @@ class CustomDial(QDial):
         # interacción del usuario (arrastre/rueda/teclado), no con el
         # setValue programático del arranque
         self._show_value = False
+        self.value_point_size = 16  # número del centro; los diales chicos lo bajan
         self._value_timer = QTimer(self)
         self._value_timer.setSingleShot(True)
         self._value_timer.setInterval(self.VALUE_TIMEOUT_MS)
         self._value_timer.timeout.connect(self._hide_value)
         self.sliderMoved.connect(self._on_user_change)
         self.actionTriggered.connect(self._on_user_change)
+
+    def changeEvent(self, event):
+        # Deshabilitado = gris y atenuado: solo con opacidad, el neón del anillo sobre el
+        # fondo oscuro se seguía viendo encendido
+        if event.type() == QEvent.Type.EnabledChange:
+            if self.isEnabled():
+                self.setGraphicsEffect(None)
+            else:
+                effect = QGraphicsColorizeEffect(self)
+                effect.setColor(self.DISABLED_COLOR)
+                effect.setStrength(1.0)
+                self.setGraphicsEffect(effect)
+        super().changeEvent(event)
 
     def _on_user_change(self, _value):
         self._show_value = True
@@ -138,6 +154,8 @@ class CustomDial(QDial):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if not self.isEnabled():  # los pixmaps no se atenúan solos
+            painter.setOpacity(self.DISABLED_OPACITY)
         # Dibujar fondo escalado proporcionalmente
         bg_scaled = self.background.scaled(
             self.size(),
@@ -164,7 +182,7 @@ class CustomDial(QDial):
         if self._show_value:
             font = QFont(self.font())
             font.setBold(True)
-            font.setPointSize(16)
+            font.setPointSize(self.value_point_size)
             painter.setFont(font)
             painter.setPen(self.VALUE_COLOR)
             painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, str(self.value()))

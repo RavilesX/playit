@@ -169,6 +169,15 @@ def test_watchdog_reports_stalled_input(env):
     assert not player._input_watchdog.isActive()
 
 
+def test_input_dial_enabled_only_while_monitoring(env):
+    player, _ = env
+    assert not player.input_dial.isEnabled()
+    player.set_input_enabled(True)
+    assert player.input_dial.isEnabled()
+    player.set_input_enabled(False)
+    assert not player.input_dial.isEnabled()
+
+
 def test_input_dial_and_dialog_share_the_gain(env, qtbot):
     player, saved = env
     player.input_dial.setValue(137)  # el dial de la ventana principal
