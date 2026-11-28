@@ -408,6 +408,16 @@ def test_source_watcher_fires_only_when_its_source_goes(monkeypatch):
     assert w._proc.terminated and not gone.wait(0.2)
 
 
+def test_source_watcher_reads_pactl_in_english(monkeypatch):
+    """pactl traduce los eventos al idioma del sistema: sin LC_ALL=C, en una máquina en
+    español nunca aparecía "'remove' on source" y la desconexión pasaba de largo."""
+    calls = []
+    monkeypatch.setattr(audio_input, "_pactl_sources", lambda: ("x", []))
+    audio_input._SourceWatcher("umc", lambda w: None,
+                               popen=lambda *a, **k: calls.append(k) or FakePactl([]))
+    assert calls[0]["env"]["LC_ALL"] == "C"
+
+
 def test_worker_silences_and_reports_when_source_goes(monitor, fake_sd, monkeypatch):
     """Fuente desconectada: el proceso calla la salida al instante, cierra y avisa."""
     import time
@@ -433,3 +443,16 @@ def test_worker_silences_and_reports_when_source_goes(monitor, fake_sd, monkeypa
     assert monitor.lost_calls == [1] and not monitor.running
     assert fake_sd.instances[-1].closed and watchers[0].stopped
     assert monitor.route == ((), False)  # NROUTE = 0: el callback calla
+
+
+def test_callback_asks_realtime_once_per_stream(monkeypatch):
+    calls = []
+    monkeypatch.setattr(audio_input, "_make_thread_realtime", lambda: calls.append(1) or False)
+    core = audio_input.MonitorCore()
+    core.set_route((0,), False)
+    for _ in range(3):
+        _block(core, np.zeros((8, 2), dtype=np.float32))
+    assert calls == [1] and core.ctrl[audio_input._RT] == -1  # sin permiso: normal, sin reintentar
+    core.reset()  # stream nuevo = hilo nuevo: se vuelve a pedir
+    _block(core, np.zeros((8, 2), dtype=np.float32))
+    assert calls == [1, 1]

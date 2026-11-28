@@ -187,7 +187,10 @@ _GAIN, _MUTED, _STEREO, _NROUTE, _ROUTE = 0, 1, 2, 3, 4
 _TAP_POS = _ROUTE + MAX_INPUT_CHANNELS
 _XRUNS = _TAP_POS + 1
 _CB_MAX = _TAP_POS + 2
-CTRL_SIZE = _CB_MAX + 1
+_RT = _TAP_POS + 3  # prioridad del hilo del callback: 0 sin intentar, 1 tiempo real, -1 normal
+CTRL_SIZE = _RT + 1
+# Por debajo de los hilos de datos de PipeWire (88): no adelantarse al grafo que nos alimenta
+RT_PRIORITY = 70
 BUF_SIZE = MAX_INPUT_CHANNELS + TAP_SIZE
 
 
@@ -208,7 +211,7 @@ class MonitorCore:
     def reset(self):
         self.levels[:] = 0.0
         self.tap[:] = 0.0
-        self.ctrl[[_TAP_POS, _XRUNS, _CB_MAX]] = 0.0
+        self.ctrl[[_TAP_POS, _XRUNS, _CB_MAX, _RT]] = 0.0
 
     def set_route(self, chans, stereo: bool):
         c = self.ctrl
@@ -225,6 +228,8 @@ class MonitorCore:
     def callback(self, indata, outdata, frames, time_info, status):
         t0 = time.perf_counter()
         c = self.ctrl
+        if c[_RT] == 0:
+            c[_RT] = 1 if _make_thread_realtime() else -1
         if status and (status.output_underflow or status.input_overflow):
             c[_XRUNS] += 1
         lv = self.levels[:indata.shape[1]]
@@ -247,6 +252,21 @@ class MonitorCore:
         ms = (time.perf_counter() - t0) * 1000.0
         if ms > c[_CB_MAX]:
             c[_CB_MAX] = ms
+
+
+def _make_thread_realtime() -> bool:
+    """Pide SCHED_FIFO para el hilo que llama (el del callback; pid 0 = este hilo en Linux).
+
+    Con prioridad normal, si el sistema atiende tarde al hilo más de lo que dura el buffer
+    (~6 ms) se oye un clic al azar. Hace falta permiso (RLIMIT_RTPRIO): en Linux, estar en el
+    grupo `pipewire` (o `audio`, según la distro). Sin permiso sigue con prioridad normal."""
+    if not hasattr(os, "sched_setscheduler"):  # macOS/Windows: el driver ya lo maneja
+        return False
+    try:
+        os.sched_setscheduler(0, os.SCHED_FIFO, os.sched_param(RT_PRIORITY))
+        return True
+    except OSError:
+        return False
 
 
 def _reinit_portaudio():
@@ -294,8 +314,11 @@ class _SourceWatcher:
         self.name = name
         self._on_gone = on_gone
         self._stopped = False
+        # LC_ALL=C: pactl traduce los eventos ("Evento 'quitar' en fuente #12" en español) y
+        # el texto en inglés es lo único que se puede reconocer en cualquier idioma
         self._proc = popen(["pactl", "subscribe"], stdout=subprocess.PIPE,
-                           stderr=subprocess.DEVNULL, text=True)
+                           stderr=subprocess.DEVNULL, text=True,
+                           env={**os.environ, "LC_ALL": "C"})
         threading.Thread(target=self._run, daemon=True, name="PlayIt-fuente").start()
 
     def _run(self):
@@ -427,7 +450,8 @@ def _worker_main(conn, ctrl, buf):
                 send("started", n_in, sr, lat_ms, name)
         elif cmd == "stop":
             close()
-            send("stopped", int(core.ctrl[_XRUNS]), float(core.ctrl[_CB_MAX]))
+            send("stopped", int(core.ctrl[_XRUNS]), float(core.ctrl[_CB_MAX]),
+                 core.ctrl[_RT] > 0)
         elif cmd == "quit":
             close()
             break
@@ -551,7 +575,9 @@ class InputMonitor:
         self._running = False
         reply = self._request(("stop",), self.STOP_TIMEOUT_S)
         if reply[0] == "stopped":
-            logger.info("Entrada externa detenida: %d xruns, callback máx %.2f ms", *reply[1:])
+            _, xruns, cb_max, rt = reply
+            logger.info("Entrada externa detenida: %d xruns, callback máx %.2f ms, "
+                        "tiempo real: %s", xruns, cb_max, "sí" if rt else "no")
 
     def shutdown(self) -> None:
         """Cierra el stream y el proceso (closeEvent)."""
