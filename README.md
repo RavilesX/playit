@@ -227,6 +227,8 @@ pyinstaller PlayIt.spec     # genera el ejecutable (PlayIt.app en macOS)
 
 ## Versión actual
 
+**v2.7.0** — **toca encima de la canción**: nueva **entrada externa** para escuchar tu micrófono o instrumento (por una interfaz USB o la entrada de la PC) mezclado con las pistas que tengas activas, con baja latencia (~12 ms en Linux). En **Opciones → Entrada externa** eliges dispositivo y canales (mono, par estéreo o suma de dos) y ves el nivel de cada canal; **Alt+5** la enciende, y una **perilla** junto al volumen general ajusta su nivel (doble clic para encender o apagar). La entrada se ve en el visualizador y arranca siempre apagada para evitar acoples. Probada en Linux; en Windows y macOS todavía sin probar con hardware.
+
 **v2.6.1** — **acordes mejor sincronizados y sin ruido**: el acorde nuevo ahora aparece en el carrusel justo cuando suena (se quitó la animación de deslizamiento y se compensa la latencia de la salida de audio). Los cambios de acorde demasiado rápidos para tocarlos —casi siempre adornos del bajo, no cambios reales— ya no se muestran: por defecto se ocultan los menores de 0.8 s, y el umbral se ajusta en **Opciones → Acordes → Ocultar cambios rápidos** (de "No ocultar" a 1.5 s). Funciona con las canciones ya analizadas, sin volver a detectar.
 
 **v2.6.0** — **carrusel de acordes renovado y con séptimas**: el carrusel deja la esquina —donde se encimaba con el título— y ocupa el lugar del encabezado de artista y canción (que ya se ven en la barra de título), más compacto, sobre todo en pantalla completa. Muestra la tonalidad, tarjetas para el acorde anterior, el actual y el siguiente, y un **diagrama de guitarra** del acorde que suena, con cejillas, cuerdas al aire y sin tocar. La detección ahora distingue **acordes con séptima** (G7, Cmaj7, Am7, Bm7b5, Bdim7), cada uno con su diagrama. Las canciones analizadas con la versión anterior conservan sus tríadas hasta usar **"Detectar acordes de nuevo"** en el clic derecho de la playlist.
@@ -447,6 +449,8 @@ pyinstaller PlayIt.spec     # builds the executable (PlayIt.app on macOS)
 ```
 
 ## Current version
+
+**v2.7.0** — **play along with the song**: new **external input** to hear your microphone or instrument (through a USB interface or the computer's input) mixed with the stems you have active, at low latency (~12 ms on Linux). Under **Options → External input** you pick the device and channels (mono, stereo pair or two summed) and see each channel's level; **Alt+5** turns it on, and a **knob** next to the master volume sets its level (double-click to turn it on or off). The input shows in the visualizer and always starts off to avoid feedback. Tested on Linux; not yet tested with hardware on Windows and macOS.
 
 **v2.6.1** — **chords better in sync and less noisy**: the new chord now shows up in the carousel right as it sounds (the slide animation was removed and audio output latency is compensated). Chord changes too fast to play —mostly bass embellishments, not real changes— are no longer shown: changes shorter than 0.8 s are hidden by default, and the threshold is set in **Options → Chords → Hide quick changes** (from "Don't hide" to 1.5 s). It works with already-analyzed songs, no re-detection needed.
 
