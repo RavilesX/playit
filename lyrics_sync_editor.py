@@ -60,6 +60,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from audio_input import follow_default_output
 from dialogs import BaseDialog
 from i18n import N_, tr
 from resources import (
@@ -365,6 +366,7 @@ class MiniVocalsPlayer:
         self._cancel = threading.Event()
         self._stream = sd.OutputStream(
             samplerate=self.audio.sr, channels=1, dtype='float32',
+            device=follow_default_output(),
         )
         self._stream.start()
         self.playing = True

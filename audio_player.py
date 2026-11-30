@@ -58,7 +58,7 @@ from dialogs import (
     PlaybackQueueDialog, ExternalInputDialog,
 )
 from audio_input import (DEFAULT_BLOCKSIZE, DEFAULT_GAIN, PIPEWIRE, InputMonitor,
-                         system_input_only)
+                         system_input_only, follow_default_output)
 from remote_server import RemoteBridge, RemoteServer
 from lazy_resources import (LazyAudioManager, LazyImageManager, LazyLyricsManager,
                             LazyPlaylistLoader, get_song_duration,
@@ -1403,7 +1403,8 @@ class AudioPlayer(QMainWindow):
         cancel_flag = threading.Event()
         self._stream_cancel_flags = [cancel_flag]
 
-        stream = sd.OutputStream(samplerate=sr, channels=self._channels, dtype='float32')
+        stream = sd.OutputStream(samplerate=sr, channels=self._channels, dtype='float32',
+                                 device=follow_default_output())
         stream.start()
         self._sd_streams = [stream]
 

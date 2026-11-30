@@ -106,6 +106,32 @@ def system_input_info() -> tuple[str, int] | None:
     return None
 
 
+WASAPI, ASIO = "Windows WASAPI", "ASIO"
+
+
+def _windows_api(name: str) -> dict | None:
+    """El hostapi `name` de PortAudio, solo en Windows (None en otro SO o si no está)."""
+    if sys.platform != "win32":
+        return None
+    return next((a for a in sd.query_hostapis() if a["name"] == name), None)
+
+
+def follow_default_output() -> int | None:
+    """Dispositivo de salida para la reproducción (`device=` de `sd.OutputStream`).
+
+    PortAudio fija el dispositivo por defecto al inicializarse, así que en Windows el audio se
+    quedaba en la salida vieja al cambiarla en el sistema. El "Asignador de sonido Microsoft"
+    (WAVE_MAPPER de MME) sí lo sigue, incluso a mitad de canción. En otros SO: None (default)."""
+    mme = _windows_api("MME")
+    if mme is None:
+        return None
+    # PortAudio lista el asignador primero entre las salidas MME (el nombre viene traducido)
+    for i in mme["devices"]:
+        if sd.query_devices(i)["max_output_channels"] > 0:
+            return i
+    return None
+
+
 def list_input_devices() -> list[dict]:
     """Dispositivos con entrada, como `{index, name, label, hostapi, channels}`.
 
@@ -118,9 +144,12 @@ def list_input_devices() -> list[dict]:
         return [{"index": None, "name": name, "label": desc, "hostapi": PIPEWIRE,
                  "channels": n} for name, desc, n in (info[1] if info else [])]
     apis = sd.query_hostapis()
+    # Windows: WASAPI y ASIO. MME/DirectSound no aguantan la latencia del monitor (puro ruido)
+    keep = (WASAPI, ASIO) if _windows_api(WASAPI) else None
     out = []
     for i, d in enumerate(sd.query_devices()):
-        if d["max_input_channels"] > 0:
+        api = apis[d["hostapi"]]["name"]
+        if d["max_input_channels"] > 0 and (keep is None or api in keep):
             out.append({
                 "index": i,
                 "name": d["name"],
@@ -361,22 +390,146 @@ def _try_open(core, device, chans, stereo, blocksize, latency, finished):
             idx = find_device(*device)
             if idx is None:
                 raise LookupError(device[0])
+    out_idx, extras = None, [None]
+    wasapi = _windows_api(WASAPI)
+    if device is not None and device[1] == ASIO:
+        # Entrada y salida del mismo driver: suena por las salidas 1-2 de la interfaz, no por
+        # la salida de Windows. El bloque lo fija el panel del driver (0 = ese, sin adaptar).
+        out_idx, blocksize, latency = idx, 0, "low"
+    elif wasapi is not None:
+        # Entrada y salida del mismo hostapi (PortAudio no los mezcla). El default de
+        # PortAudio es MME, que con este bloque y latencia solo produce ruido.
+        if device is None:
+            idx = wasapi["default_input_device"]
+        elif device[1] != wasapi["name"]:
+            raise LookupError(device[0])  # guardado por MME/DirectSound: elegir de nuevo
+        out_idx = wasapi["default_output_device"]
+        # auto_convert: en modo compartido la tasa de entrada y salida pueden no coincidir.
+        # PortAudio pide a WASAPI bloque + latencia sugerida (pa_win_wasapi.c,
+        # CreateAudioClient) y Windows lo sube a su mínimo: periodo del motor (10 ms) en
+        # compartido, el del dispositivo en exclusivo. Latencia 0 = solo el bloque. Con
+        # "low" y bloque 0 eran ~20 ms por lado (50 ms medidos contra 45 con bloque 128).
+        shared = sd.WasapiSettings(auto_convert=True)
+        # Primero la entrada en exclusivo (sin el motor de Windows de ese lado: menos
+        # latencia; nadie más usa la interfaz como entrada). La salida siempre compartida:
+        # sigue a la de Windows y suena junto con la canción. Si la interfaz no acepta la
+        # tasa de la salida en exclusivo (o Windows no lo permite), todo compartido.
+        extras = [(sd.WasapiSettings(exclusive=True), shared), shared]
+        latency = 0.0
     info = sd.query_devices(idx, "input")
-    out_info = sd.query_devices(None, "output")
+    out_info = sd.query_devices(out_idx, "output")
     # Todos los canales del dispositivo: abrir solo uno deja que PipeWire haga downmix
     n_in = min(info["max_input_channels"], MAX_INPUT_CHANNELS)
     n_out = min(2, out_info["max_output_channels"])
     check_route(chans, stereo, n_in)
     core.reset()
     core.set_route(chans, stereo)
-    stream = sd.Stream(
-        device=(idx, None), samplerate=info["default_samplerate"], blocksize=blocksize,
-        latency=latency, channels=(n_in, n_out), dtype="float32",
-        callback=core.callback, finished_callback=finished)
-    stream.start()
+    rate = (out_info if wasapi is not None else info)["default_samplerate"]
+    name = info["name"]
+    for i, extra in enumerate(extras):
+        try:
+            stream = sd.Stream(
+                device=(idx, out_idx), samplerate=rate, blocksize=blocksize,
+                latency=latency, channels=(n_in, n_out), dtype="float32",
+                extra_settings=extra, callback=core.callback, finished_callback=finished)
+            stream.start()
+        except sd.PortAudioError:
+            if i == len(extras) - 1:
+                raise
+            continue
+        if len(extras) > 1 and i == 0:
+            name += " [exclusivo]"
+        break
     lin, lout = stream.latency
-    return (stream, n_in, float(stream.samplerate), (lin + lout) * 1000.0, info["name"],
+    return (stream, n_in, float(stream.samplerate), (lin * 1000.0, lout * 1000.0), name,
             watched)
+
+
+def _com():
+    """(ole32, guid(texto), method(obj, n, *argtypes)) para Core Audio por ctypes."""
+    import ctypes
+    from ctypes import POINTER, byref, c_void_p, c_wchar_p
+
+    ole = ctypes.windll.ole32
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("a", ctypes.c_ulong), ("b", ctypes.c_ushort), ("c", ctypes.c_ushort),
+                    ("d", ctypes.c_ubyte * 8)]
+
+    def guid(s):
+        g = GUID()
+        ole.CLSIDFromString(c_wchar_p(s), byref(g))
+        return g
+
+    def method(obj, n, *args):  # n-ésima entrada de la vtable del objeto COM
+        addr = ctypes.cast(obj, POINTER(POINTER(c_void_p)))[0][n]
+        return ctypes.WINFUNCTYPE(ctypes.HRESULT, c_void_p, *args)(addr)
+
+    # COINIT_MULTITHREADED; repetido devuelve S_FALSE, y en el hilo GUI (ya STA) un error
+    # que no importa: las llamadas funcionan igual
+    ole.CoInitializeEx(None, 0)
+    return ole, guid, method
+
+
+def _default_render_device(ole, guid, method):
+    """IMMDevice (c_void_p) de la salida por defecto, o None. Liberar con method(dev, 2)."""
+    from ctypes import POINTER, byref, c_int, c_void_p
+    enum, dev = c_void_p(), c_void_p()
+    ole.CoCreateInstance(byref(guid("{BCDE0395-E52F-467C-8E3D-C4579291692E}")), None, 0x17,
+                         byref(guid("{A95664D2-9614-4F35-A746-DE8DB63617E6}")), byref(enum))
+    if not enum:
+        return None
+    try:
+        # IMMDeviceEnumerator::GetDefaultAudioEndpoint(eRender, eConsole)
+        method(enum, 4, c_int, c_int, POINTER(c_void_p))(enum, 0, 0, byref(dev))
+        return dev
+    except OSError:
+        return None  # sin salida (todo desconectado)
+    finally:
+        method(enum, 2)(enum)
+
+
+def _default_output_id() -> str | None:
+    """Id del dispositivo de salida por defecto de Windows (Core Audio por ctypes, sin
+    dependencias). PortAudio solo lo lee al inicializarse; esto sí ve el cambio en vivo.
+    Llamar desde un solo hilo (inicializa COM en él)."""
+    from ctypes import POINTER, byref, c_wchar_p
+    ole, guid, method = _com()
+    dev, pid = _default_render_device(ole, guid, method), c_wchar_p()
+    if not dev:
+        return None
+    try:
+        method(dev, 5, POINTER(c_wchar_p))(dev, byref(pid))  # IMMDevice::GetId
+        value = pid.value
+        ole.CoTaskMemFree(pid)
+        return value
+    except OSError:
+        return None
+    finally:
+        method(dev, 2)(dev)  # Release
+
+
+class _OutputWatcher:
+    """Avisa (`on_change()`) cuando cambia la salida por defecto. Sondea cada `interval` s.
+
+    En Windows el stream del monitor queda atado a la salida con que se abrió; la canción la
+    sigue sola (asignador de MME), así que el monitor se reabre al cambiar."""
+
+    def __init__(self, on_change, get_id=_default_output_id, interval=1.0):
+        self._on_change, self._get_id, self._interval = on_change, get_id, interval
+        threading.Thread(target=self._run, daemon=True, name="PlayIt-salida").start()
+
+    def _run(self):
+        last = self._get_id()
+        while True:
+            time.sleep(self._interval)
+            try:
+                now = self._get_id()
+            except Exception:
+                continue
+            if now is not None and now != last:
+                last = now
+                self._on_change()
 
 
 def _worker_main(conn, ctrl, buf):
@@ -386,7 +539,7 @@ def _worker_main(conn, ctrl, buf):
     send_lock = threading.Lock()  # finished_callback llega desde el hilo de PortAudio
     # close() también lo llama el hilo de _SourceWatcher
     state_lock = threading.RLock()
-    state = {"stream": None, "stopping": False, "watch": None}
+    state = {"stream": None, "stopping": False, "watch": None, "args": None, "out": None}
 
     def send(*msg):
         with send_lock:
@@ -425,6 +578,22 @@ def _worker_main(conn, ctrl, buf):
             close()
         send("lost", *stats())
 
+    def output_changed():
+        """Windows: reabre el monitor en la nueva salida (ASIO no sigue a Windows)."""
+        with state_lock:
+            args = state["args"]
+            if state["stream"] is None or (args[0] is not None and args[0][1] == ASIO):
+                return
+            close()
+            state["stopping"] = False
+            _reinit_portaudio()
+            try:
+                state["stream"] = _open_stream(core, *args, finished)[0]
+                return
+            except Exception:
+                pass
+        send("lost", *stats())
+
     while True:
         try:
             msg = conn.recv()
@@ -434,6 +603,13 @@ def _worker_main(conn, ctrl, buf):
         if cmd == "start":
             close()
             state["stopping"] = False
+            if sys.platform == "win32":
+                _reinit_portaudio()  # para tomar la salida elegida ahora en Windows
+                if state["out"] is None:
+                    try:
+                        state["out"] = _OutputWatcher(output_changed)
+                    except Exception:  # sin Core Audio: el monitor no sigue la salida
+                        state["out"] = False
             try:
                 stream, n_in, sr, lat_ms, name, watched = _open_stream(core, *msg[1:], finished)
             except LookupError as e:
@@ -445,6 +621,7 @@ def _worker_main(conn, ctrl, buf):
             else:
                 with state_lock:
                     state["stream"] = stream
+                    state["args"] = msg[1:]
                     if watched:
                         try:
                             state["watch"] = _SourceWatcher(watched, source_gone)
@@ -485,7 +662,7 @@ class InputMonitor:
         self._last_tap_pos = -1.0
         self.channels = 0
         self.samplerate = 0.0
-        self._latency_ms = 0.0
+        self._latency = (0.0, 0.0)  # entrada, salida (ms)
 
     # ── Controles en vivo ────────────────────────────────────────────────
     @property
@@ -523,7 +700,12 @@ class InputMonitor:
     @property
     def latency_ms(self) -> float:
         """Latencia entrada + salida que reporta PortAudio (no incluye conversores ni USB)."""
-        return self._latency_ms if self._running else 0.0
+        return sum(self.latency_split)
+
+    @property
+    def latency_split(self) -> tuple[float, float]:
+        """(entrada, salida) en ms, para ver qué lado pesa."""
+        return self._latency if self._running else (0.0, 0.0)
 
     def read_levels(self) -> np.ndarray:
         """Pico absoluto por canal de entrada (antes de la ganancia) desde la última lectura.
@@ -559,12 +741,13 @@ class InputMonitor:
             ("start", device, tuple(int(c) for c in chans), bool(stereo), int(blocksize),
              float(latency)), self.START_TIMEOUT_S)
         if reply[0] == "started":
-            _, self.channels, self.samplerate, self._latency_ms, name = reply
+            _, self.channels, self.samplerate, self._latency, name = reply
             self._last_tap_pos = -1.0
             self._running = True
-            logger.info("Entrada externa: %s, canales %s%s, bloque %d, latencia %.1f ms",
+            logger.info("Entrada externa: %s, canales %s%s, bloque %d, latencia %.1f ms "
+                        "(entrada %.1f + salida %.1f)",
                         name, [c + 1 for c in chans], " estéreo" if stereo else "",
-                        blocksize, self._latency_ms)
+                        blocksize, self.latency_ms, *self._latency)
             return
         if reply[0] == "error":
             _, kind, text = reply

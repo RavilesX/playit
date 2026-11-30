@@ -19,6 +19,13 @@ import os
 os.environ["TORCH_LOAD_WEIGHTS_ONLY"] = "0"
 import sys
 
+# Windows: PortAudio con ASIO (la DLL viene en el wheel de sounddevice). Es la ruta de menor
+# latencia para la entrada externa (WASAPI compartido da ~45 ms). Antes de cualquier import
+# de sounddevice y a nivel de módulo: el proceso de la entrada también pasa por aquí.
+# PLAYIT_NO_ASIO lo apaga si el driver ASIO de alguna interfaz cuelga PortAudio al iniciar.
+if sys.platform == "win32" and "PLAYIT_NO_ASIO" not in os.environ:
+    os.environ.setdefault("SD_ENABLE_ASIO", "1")
+
 # Todo lo demás se importa dentro del bloque __main__: la entrada externa corre en un
 # proceso aparte (audio_input._worker_main) lanzado con "spawn", que reimporta este archivo
 # como __mp_main__. Importar aquí PyQt6 / AudioPlayer / el logging haría que ese proceso

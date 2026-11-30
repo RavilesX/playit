@@ -395,7 +395,6 @@
   "Tamaño de bloque": "Block size",
   "{n} muestras": "{n} samples",
   "Más chico = menos retraso. Si oyes clics, súbelo.": "Smaller = less delay. If you hear clicks, raise it.",
-  "Latencia reportada: {ms} ms": "Reported latency: {ms} ms",
   "Entrada apagada": "Input off",
   "«{name}» no está conectado.": "“{name}” is not connected.",
   "No se pudo abrir la entrada:\n{error}": "Could not open the input:\n{error}",
@@ -404,5 +403,6 @@
   "Entrada del sistema: {name}": "System input: {name}",
   "«Entrada del sistema» sigue la que elijas en la configuración de sonido. Si conectas otra interfaz, pulsa «Actualizar lista».": "“System input” follows the one you pick in the sound settings. If you plug in another interface, press “Refresh list”.",
   "{name} (no conectado)": "{name} (not connected)",
-  "Volumen de la entrada externa (doble clic o Alt+5 la enciende)": "External input volume (double-click or Alt+5 turns it on)"
+  "Volumen de la entrada externa (doble clic o Alt+5 la enciende)": "External input volume (double-click or Alt+5 turns it on)",
+  "Latencia reportada: {ms} ms (entrada {lin} + salida {lout})": "Reported latency: {ms} ms (input {lin} + output {lout})"
 }

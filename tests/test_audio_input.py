@@ -456,3 +456,69 @@ def test_callback_asks_realtime_once_per_stream(monkeypatch):
     core.reset()  # stream nuevo = hilo nuevo: se vuelve a pedir
     _block(core, np.zeros((8, 2), dtype=np.float32))
     assert calls == [1, 1]
+
+
+def test_windows_usa_wasapi_y_asignador(monkeypatch):
+    devs = [
+        {"name": "Asignador de sonido", "hostapi": 0, "max_input_channels": 0,
+         "max_output_channels": 2, "default_samplerate": 44100.0},
+        {"name": "UMC", "hostapi": 0, "max_input_channels": 4,
+         "max_output_channels": 0, "default_samplerate": 44100.0},
+        {"name": "UMC", "hostapi": 1, "max_input_channels": 4,
+         "max_output_channels": 0, "default_samplerate": 44100.0},
+        {"name": "Jack", "hostapi": 1, "max_input_channels": 0,
+         "max_output_channels": 2, "default_samplerate": 48000.0},
+    ]
+    apis = [{"name": "MME", "devices": [1, 0]},
+            {"name": "Windows WASAPI", "devices": [2, 3],
+             "default_input_device": 2, "default_output_device": 3}]
+
+    def query(device=None, kind=None):
+        return devs if device is None else devs[device]
+
+    monkeypatch.setattr(audio_input.sys, "platform", "win32")
+    monkeypatch.setattr(audio_input.sd, "query_devices", query)
+    monkeypatch.setattr(audio_input.sd, "query_hostapis", lambda: apis)
+    monkeypatch.setattr(audio_input.sd, "WasapiSettings", lambda **kw: kw, raising=False)
+    monkeypatch.setattr(audio_input.sd, "Stream", FakeStream)
+
+    assert audio_input.follow_default_output() == 0
+    assert [d["index"] for d in audio_input.list_input_devices()] == [2]
+    core = audio_input.MonitorCore()
+    audio_input._try_open(core, None, (0,), False, 128, 0.006, lambda: None)
+    kw = FakeStream.instances[-1].kw
+    assert kw["device"] == (2, 3) and kw["samplerate"] == 48000.0 and kw["latency"] == 0.0
+    assert kw["blocksize"] == 128
+    assert kw["extra_settings"][0] == {"exclusive": True}  # entrada exclusiva primero
+
+    # Si la interfaz no acepta exclusivo, todo compartido
+    class NoExclusive(FakeStream):
+        def __init__(self, **kw):
+            if isinstance(kw["extra_settings"], tuple):
+                raise audio_input.sd.PortAudioError("exclusivo")
+            super().__init__(**kw)
+    monkeypatch.setattr(audio_input.sd, "Stream", NoExclusive)
+    audio_input._try_open(core, None, (0,), False, 128, 0.006, lambda: None)
+    assert FakeStream.instances[-1].kw["extra_settings"] == {"auto_convert": True}
+    monkeypatch.setattr(audio_input.sd, "Stream", FakeStream)
+    with pytest.raises(LookupError):
+        audio_input._try_open(core, ("UMC", "MME"), (0,), False, 128, 0.006, lambda: None)
+
+    # ASIO: entrada y salida del mismo driver, a su tasa, con su bloque
+    devs.append({"name": "UMC ASIO", "hostapi": 2, "max_input_channels": 4,
+                 "max_output_channels": 4, "default_samplerate": 44100.0})
+    apis.append({"name": "ASIO", "devices": [4]})
+    assert [d["index"] for d in audio_input.list_input_devices()] == [2, 4]
+    audio_input._try_open(core, ("UMC ASIO", "ASIO"), (0,), False, 128, 0.006, lambda: None)
+    kw = FakeStream.instances[-1].kw
+    assert kw["device"] == (4, 4) and kw["samplerate"] == 44100.0 and kw["blocksize"] == 0
+    assert kw["extra_settings"] is None
+
+
+def test_output_watcher_avisa_solo_al_cambiar():
+    import threading
+    ids = iter(["a", "a", None, "b", "b", "c"])
+    changed = threading.Semaphore(0)
+    audio_input._OutputWatcher(changed.release, get_id=lambda: next(ids, "c"), interval=0.001)
+    assert changed.acquire(timeout=2) and changed.acquire(timeout=2)
+    assert not changed.acquire(timeout=0.05)  # a→b y b→c; None (sin salida) no cuenta

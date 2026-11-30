@@ -1963,8 +1963,10 @@ class ExternalInputDialog(BaseDialog):
             "" if self.refresh_btn.isEnabled()
             else tr("Detén la canción para buscar dispositivos nuevos"))
         if running:
+            lin, lout = mon.latency_split
             self.latency_label.setText(
-                tr("Latencia reportada: {ms} ms").format(ms=f"{mon.latency_ms:.1f}"))
+                tr("Latencia reportada: {ms} ms (entrada {lin} + salida {lout})").format(
+                    ms=f"{mon.latency_ms:.1f}", lin=f"{lin:.1f}", lout=f"{lout:.1f}"))
             # El stream abre hasta MAX_INPUT_CHANNELS; se muestran los del dispositivo
             self._paint_meters(mon.read_levels()[:len(self.meters)])
         else:
