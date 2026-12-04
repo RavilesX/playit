@@ -107,6 +107,7 @@ def system_input_info() -> tuple[str, int] | None:
 
 
 WASAPI, ASIO = "Windows WASAPI", "ASIO"
+ASIO_MIN_BLOCK = 128
 
 
 def _windows_api(name: str) -> dict | None:
@@ -394,8 +395,13 @@ def _try_open(core, device, chans, stereo, blocksize, latency, finished):
     wasapi = _windows_api(WASAPI)
     if device is not None and device[1] == ASIO:
         # Entrada y salida del mismo driver: suena por las salidas 1-2 de la interfaz, no por
-        # la salida de Windows. El bloque lo fija el panel del driver (0 = ese, sin adaptar).
-        out_idx, blocksize, latency = idx, 0, "low"
+        # la salida de Windows (es lo de menor latencia: ~10 ms con audífonos en la interfaz).
+        # Bloque fijo y latencia 0: con bloque 0 PortAudio deja elegir al driver y cada
+        # reapertura salía más grande (6.8 → 44 ms medidos). Mínimo 128: con 64 (1.33 ms)
+        # el callback de Python a veces no llegaba a tiempo.
+        # Unir entrada ASIO con la salida de Windows (dos streams + anillo) se probó y se
+        # quitó: limpio, pero ~38 ms contra 41 de WASAPI, por las ráfagas de 10 ms de Windows.
+        out_idx, blocksize, latency = idx, max(blocksize, ASIO_MIN_BLOCK), 0.0
     elif wasapi is not None:
         # Entrada y salida del mismo hostapi (PortAudio no los mezcla). El default de
         # PortAudio es MME, que con este bloque y latencia solo produce ruido.
@@ -424,7 +430,11 @@ def _try_open(core, device, chans, stereo, blocksize, latency, finished):
     check_route(chans, stereo, n_in)
     core.reset()
     core.set_route(chans, stereo)
-    rate = (out_info if wasapi is not None else info)["default_samplerate"]
+    # Windows: la tasa del mezclador (la de la salida por defecto). En ASIO el "default" de
+    # PortAudio es el primero que el driver acepta (44.1 kHz), y abrir así le cambiaría la
+    # tasa a la interfaz por debajo de Windows (que la usa a 48 kHz)
+    rate = (sd.query_devices(wasapi["default_output_device"], "output") if wasapi is not None
+            else info)["default_samplerate"]
     name = info["name"]
     for i, extra in enumerate(extras):
         try:

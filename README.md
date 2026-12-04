@@ -95,7 +95,9 @@ Detalles que conviene saber:
 - **Latencia**: unos 12 ms de ida y vuelta medidos en Linux. Si oís clics, subí el **tamaño de bloque** en el mismo diálogo (más grande = algo más de retraso, más estable). Por Bluetooth (150-300 ms) no se puede tocar en vivo.
 - **Linux (PipeWire)**: el diálogo lista la entrada del sistema y cada interfaz conectada, con sus canales reales. Si oís clics, agregá tu usuario al grupo `pipewire` (`sudo usermod -aG pipewire $USER`) y volvé a iniciar sesión: la entrada corre así con prioridad de tiempo real.
 - **macOS**: la primera vez pide permiso de micrófono (Configuración del Sistema → Privacidad y seguridad → Micrófono).
-- **Windows**: Configuración → Privacidad → Micrófono tiene que permitir el acceso a las apps de escritorio, o llega silencio.
+- **Windows**: Configuración → Privacidad → Micrófono tiene que permitir el acceso a las apps de escritorio, o llega silencio. El diálogo lista las entradas **WASAPI** y **ASIO**:
+  - **ASIO** (el driver de tu interfaz) es lo de menor latencia (~10 ms), pero suena por las salidas de la interfaz: usalo con los audífonos conectados a ella. El tamaño de búfer se elige en el panel del driver; quitar su "Safe Mode" baja algo más.
+  - **WASAPI** suena por la salida que elijas en Windows y la sigue si la cambiás, pero el mezclador de Windows trabaja en ciclos de 10 ms: el piso queda en ~40 ms. PlayIt toma la entrada en modo exclusivo para recortar lo que se puede.
 - **No graba**: solo escucha. La entrada se ve en el visualizador, pero no se guarda en ningún archivo.
 
 ## Sistemas soportados
@@ -227,6 +229,8 @@ pyinstaller PlayIt.spec     # genera el ejecutable (PlayIt.app en macOS)
 
 ## Versión actual
 
+**v2.7.1** — **Windows: audio que sigue a la salida y entrada externa sin ruido**: al cambiar la salida de audio en Windows (por ejemplo, de la interfaz a los audífonos de la laptop) PlayIt ahora la sigue, también a mitad de canción; antes se quedaba en la que estaba al abrir. La entrada externa dejaba de sonar con ruido: usa **WASAPI**, que sigue a la salida de Windows (~40 ms, el piso del mezclador de Windows), o **ASIO** con audífonos en la interfaz (~10 ms). El diálogo muestra la latencia de la entrada y de la salida por separado.
+
 **v2.7.0** — **toca encima de la canción**: nueva **entrada externa** para escuchar tu micrófono o instrumento (por una interfaz USB o la entrada de la PC) mezclado con las pistas que tengas activas, con baja latencia (~12 ms en Linux). En **Opciones → Entrada externa** eliges dispositivo y canales (mono, par estéreo o suma de dos) y ves el nivel de cada canal; **Alt+5** la enciende, y una **perilla** junto al volumen general ajusta su nivel (doble clic para encender o apagar). La entrada se ve en el visualizador y arranca siempre apagada para evitar acoples. Probada en Linux; en Windows y macOS todavía sin probar con hardware.
 
 **v2.6.1** — **acordes mejor sincronizados y sin ruido**: el acorde nuevo ahora aparece en el carrusel justo cuando suena (se quitó la animación de deslizamiento y se compensa la latencia de la salida de audio). Los cambios de acorde demasiado rápidos para tocarlos —casi siempre adornos del bajo, no cambios reales— ya no se muestran: por defecto se ocultan los menores de 0.8 s, y el umbral se ajusta en **Opciones → Acordes → Ocultar cambios rápidos** (de "No ocultar" a 1.5 s). Funciona con las canciones ya analizadas, sin volver a detectar.
@@ -318,7 +322,9 @@ Worth knowing:
 - **Latency**: about 12 ms round trip, measured on Linux. If you hear clicks, raise the **block size** in the same dialog (bigger = slightly more delay, more stable). Over Bluetooth (150-300 ms) live playing isn't possible.
 - **Linux (PipeWire)**: the dialog lists the system input and every connected interface, with its real channels. If you hear clicks, add your user to the `pipewire` group (`sudo usermod -aG pipewire $USER`) and log in again: the input then runs at real-time priority.
 - **macOS**: asks for microphone permission the first time (System Settings → Privacy & Security → Microphone).
-- **Windows**: Settings → Privacy → Microphone must allow desktop apps, or you get silence.
+- **Windows**: Settings → Privacy → Microphone must allow desktop apps, or you get silence. The dialog lists **WASAPI** and **ASIO** inputs:
+  - **ASIO** (your interface's driver) has the lowest latency (~10 ms), but plays through the interface's outputs: use it with headphones plugged into the interface. The buffer size is set in the driver's control panel; turning off its "Safe Mode" lowers it a bit more.
+  - **WASAPI** plays through the output you pick in Windows and follows it if you change it, but the Windows mixer works in 10 ms cycles: the floor is ~40 ms. PlayIt opens the input in exclusive mode to trim what it can.
 - **It doesn't record**: it only monitors. The input shows in the visualizer, but nothing is saved to a file.
 
 ## Supported systems
@@ -449,6 +455,8 @@ pyinstaller PlayIt.spec     # builds the executable (PlayIt.app on macOS)
 ```
 
 ## Current version
+
+**v2.7.1** — **Windows: audio follows the output, and the external input is noise-free**: when you change the audio output in Windows (say, from the interface to the laptop's headphones) PlayIt now follows it, even mid-song; before, it stayed on the one active at startup. The external input no longer sounds noisy: it uses **WASAPI**, which follows the Windows output (~40 ms, the Windows mixer's floor), or **ASIO** with headphones on the interface (~10 ms). The dialog shows input and output latency separately.
 
 **v2.7.0** — **play along with the song**: new **external input** to hear your microphone or instrument (through a USB interface or the computer's input) mixed with the stems you have active, at low latency (~12 ms on Linux). Under **Options → External input** you pick the device and channels (mono, stereo pair or two summed) and see each channel's level; **Alt+5** turns it on, and a **knob** next to the master volume sets its level (double-click to turn it on or off). The input shows in the visualizer and always starts off to avoid feedback. Tested on Linux; not yet tested with hardware on Windows and macOS.
 

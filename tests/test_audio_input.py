@@ -504,14 +504,15 @@ def test_windows_usa_wasapi_y_asignador(monkeypatch):
     with pytest.raises(LookupError):
         audio_input._try_open(core, ("UMC", "MME"), (0,), False, 128, 0.006, lambda: None)
 
-    # ASIO: entrada y salida del mismo driver, a su tasa, con su bloque
+    # ASIO: entrada y salida del mismo driver, a la tasa de Windows, bloque fijo
     devs.append({"name": "UMC ASIO", "hostapi": 2, "max_input_channels": 4,
                  "max_output_channels": 4, "default_samplerate": 44100.0})
     apis.append({"name": "ASIO", "devices": [4]})
     assert [d["index"] for d in audio_input.list_input_devices()] == [2, 4]
     audio_input._try_open(core, ("UMC ASIO", "ASIO"), (0,), False, 128, 0.006, lambda: None)
     kw = FakeStream.instances[-1].kw
-    assert kw["device"] == (4, 4) and kw["samplerate"] == 44100.0 and kw["blocksize"] == 0
+    assert kw["device"] == (4, 4) and kw["samplerate"] == 48000.0 and kw["blocksize"] == 128
+    assert kw["latency"] == 0.0
     assert kw["extra_settings"] is None
 
 
