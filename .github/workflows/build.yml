@@ -11,7 +11,8 @@ on:
 jobs:
   # ---------- LINUX ----------
   build-linux:
-    runs-on: ubuntu-latest
+    # Fijado: el glibc del runner es el mínimo que exigirá el binario
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
