@@ -229,6 +229,8 @@ pyinstaller PlayIt.spec     # genera el ejecutable (PlayIt.app en macOS)
 
 ## Versión actual
 
+**v2.7.3** — **Linux: el binario vuelve a abrir**: el de v2.7.2 exigía glibc 2.43 y no arrancaba en distribuciones anteriores (Ubuntu 24.04, Mint 22).
+
 **v2.7.2** — **Corrección al cargar carpetas**: al seleccionar una carpeta con canciones que ya tienen acordes, PlayIt ya no muestra errores al leer `chords.json`.
 
 **v2.7.1** — **Windows: audio que sigue a la salida y entrada externa sin ruido**: al cambiar la salida de audio en Windows (por ejemplo, de la interfaz a los audífonos de la laptop) PlayIt ahora la sigue, también a mitad de canción; antes se quedaba en la que estaba al abrir. La entrada externa dejaba de sonar con ruido: usa **WASAPI**, que sigue a la salida de Windows (~40 ms, el piso del mezclador de Windows), o **ASIO** con audífonos en la interfaz (~10 ms). El diálogo muestra la latencia de la entrada y de la salida por separado.
@@ -457,6 +459,8 @@ pyinstaller PlayIt.spec     # builds the executable (PlayIt.app on macOS)
 ```
 
 ## Current version
+
+**v2.7.3** — **Linux: the binary opens again**: the v2.7.2 one required glibc 2.43 and did not start on older distributions (Ubuntu 24.04, Mint 22).
 
 **v2.7.2** — **Folder loading fix**: selecting a folder with songs that already have chords no longer shows errors from reading `chords.json`.
 
