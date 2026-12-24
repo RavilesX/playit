@@ -2230,7 +2230,7 @@ class AudioPlayer(QMainWindow):
         canción, como tras cada separación); agrega vía _on_songs_loaded (que
         ya maneja duplicados, icono, letras y botones)."""
         songs_found = []
-        for json_file in path.rglob("*.json"):
+        for json_file in path.rglob("data.json"):
             try:
                 data = json.loads(json_file.read_text(encoding="utf-8"))
                 dir_path = json_file.parent

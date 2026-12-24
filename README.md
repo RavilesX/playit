@@ -6,7 +6,7 @@
 
 **Reproductor de audio con separación de pistas integrada · Audio player with built-in stem separation**
 
-[![Versión](https://img.shields.io/badge/versión-2.7.1-blueviolet)](https://github.com/RavilesX/playit/releases/latest)
+[![Versión](https://img.shields.io/badge/versión-2.7.2-blueviolet)](https://github.com/RavilesX/playit/releases/latest)
 [![Licencia](https://img.shields.io/badge/licencia-GPL--3.0-blue)](LICENSE)
 [![Plataformas](https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux%20%7C%20macOS-informational)](#sistemas-soportados)
 
@@ -228,6 +228,8 @@ pyinstaller PlayIt.spec     # genera el ejecutable (PlayIt.app en macOS)
 ```
 
 ## Versión actual
+
+**v2.7.2** — **Corrección al cargar carpetas**: al seleccionar una carpeta con canciones que ya tienen acordes, PlayIt ya no muestra errores al leer `chords.json`.
 
 **v2.7.1** — **Windows: audio que sigue a la salida y entrada externa sin ruido**: al cambiar la salida de audio en Windows (por ejemplo, de la interfaz a los audífonos de la laptop) PlayIt ahora la sigue, también a mitad de canción; antes se quedaba en la que estaba al abrir. La entrada externa dejaba de sonar con ruido: usa **WASAPI**, que sigue a la salida de Windows (~40 ms, el piso del mezclador de Windows), o **ASIO** con audífonos en la interfaz (~10 ms). El diálogo muestra la latencia de la entrada y de la salida por separado.
 
@@ -455,6 +457,8 @@ pyinstaller PlayIt.spec     # builds the executable (PlayIt.app on macOS)
 ```
 
 ## Current version
+
+**v2.7.2** — **Folder loading fix**: selecting a folder with songs that already have chords no longer shows errors from reading `chords.json`.
 
 **v2.7.1** — **Windows: audio follows the output, and the external input is noise-free**: when you change the audio output in Windows (say, from the interface to the laptop's headphones) PlayIt now follows it, even mid-song; before, it stayed on the one active at startup. The external input no longer sounds noisy: it uses **WASAPI**, which follows the Windows output (~40 ms, the Windows mixer's floor), or **ASIO** with headphones on the interface (~10 ms). The dialog shows input and output latency separately.
 

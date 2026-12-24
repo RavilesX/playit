@@ -99,6 +99,19 @@ class TestScanFolder:
         player.scan_folder(tmp_path / "B" / "Dos")
         assert [s["song"] for s in player.playlist] == ["Dos"]
 
+    def test_ignora_chords_json(self, player, tmp_path, monkeypatch):
+        """chords.json vive junto a data.json y no describe canciones."""
+        errores = []
+        monkeypatch.setattr("audio_player.styled_message_box",
+                            lambda *a, **k: errores.append(a))
+        (tmp_path / "data.json").write_text(
+            json.dumps({"A": {"Uno": {"path": "x"}}}), encoding="utf-8")
+        (tmp_path / "chords.json").write_text(
+            json.dumps({"v": 1, "key": "G", "chords": [[0.0, "G"]]}), encoding="utf-8")
+        player.scan_folder(tmp_path)
+        assert errores == []
+        assert [s["song"] for s in player.playlist] == ["Uno"]
+
 
 class TestBusqueda:
     def setup_playlist(self, player):
