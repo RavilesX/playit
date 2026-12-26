@@ -16,11 +16,28 @@
 
 from base_worker import BaseInstallWorker
 from i18n import tr
-from platform_utils import get_cuda_pytorch_install_cmd
+from demucs_install_worker import linux_venv_steps
+from platform_utils import IS_LINUX, get_cuda_pytorch_install_cmd, get_linux_venv_python
 
 
 class CudaInstallWorker(BaseInstallWorker):
     def get_commands(self):
+        if IS_LINUX:
+            # Mismo venv que Demucs, y con Demucs dentro: torch+CUDA suelto en
+            # otro Python no lo usaría nadie
+            pip = [str(get_linux_venv_python()), '-m', 'pip']
+            return linux_venv_steps() + [
+                {
+                    'cmd': get_cuda_pytorch_install_cmd(pip),
+                    'error_msg': tr('Error instalando PyTorch con CUDA'),
+                    'timeout': 3600,
+                },
+                {
+                    'cmd': [*pip, 'install', 'demucs', 'numpy'],
+                    'error_msg': tr('Error instalando Demucs'),
+                    'timeout': 3600,
+                },
+            ]
         return [
             {
                 'cmd': get_cuda_pytorch_install_cmd(),

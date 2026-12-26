@@ -16,6 +16,7 @@
 
 import logging
 import os
+import shutil
 import sys
 import subprocess
 from logging.handlers import RotatingFileHandler
@@ -179,11 +180,28 @@ def get_mac_venv_python() -> Path:
     return get_mac_venv_dir() / "bin" / "python3"
 
 
+# En Linux las distribuciones recientes (Mint 22, Ubuntu 24.04) rechazan `pip
+# install` sobre el Python del sistema (PEP 668), así que Demucs/PyTorch van en
+# un venv propio. Fuera de la carpeta del programa: puede estar en un disco
+# NTFS/exFAT, donde un venv no se puede crear (necesita enlaces simbólicos).
+def get_linux_venv_dir() -> Path:
+    base = os.environ.get('XDG_DATA_HOME') or Path.home() / '.local' / 'share'
+    return Path(base) / 'PlayIt' / 'demucs_env'
+
+
+def get_linux_venv_python() -> Path:
+    return get_linux_venv_dir() / "bin" / "python3"
+
+
 def get_python_cmd() -> str:
     if IS_WINDOWS:
         return 'python'
     if IS_MAC and get_mac_venv_python().exists():
         return str(get_mac_venv_python())
+    # Solo si ya tiene demucs: una instalación a medias no debe tapar al que
+    # funcione en el Python del sistema (usuarios que lo instalaron a mano)
+    if IS_LINUX and any(get_linux_venv_dir().glob('lib/python*/site-packages/demucs')):
+        return str(get_linux_venv_python())
     return 'python3' if check_command_exists('python3') else 'python'
 
 
@@ -279,6 +297,16 @@ def check_pytorch_mps() -> bool:
 # ──────────────────────────────────────────────────────────────────────────────
 # ── Instaladores por plataforma ──────────────────────────────────────────────
 # ──────────────────────────────────────────────────────────────────────────────
+def _linux_root() -> str:
+    """pkexec pide la contraseña en una ventana; sudo necesita una terminal,
+    que no existe si PlayIt se abrió desde un icono."""
+    return 'pkexec' if shutil.which('pkexec') else 'sudo'
+
+
+def get_apt_install_cmd(*packages: str) -> list:
+    return [_linux_root(), 'apt-get', 'install', '-y', *packages]
+
+
 def get_ffmpeg_install_cmd() -> list:
     if IS_WINDOWS:
         return [
@@ -286,7 +314,7 @@ def get_ffmpeg_install_cmd() -> list:
             '--silent', '--accept-package-agreements', '--accept-source-agreements',
         ]
     elif IS_LINUX:
-        return ['sudo', 'apt-get', 'install', '-y', 'ffmpeg']
+        return get_apt_install_cmd('ffmpeg')
     elif IS_MAC:
         return ['brew', 'install', 'ffmpeg']
     return []
@@ -301,10 +329,7 @@ def get_python_install_cmd() -> list:
             '--accept-source-agreements', '--accept-package-agreements',
         ]
     elif IS_LINUX:
-        return [
-            'sudo', 'apt-get', 'install', '-y',
-            'python3', 'python3-pip', 'python3-venv',
-        ]
+        return get_apt_install_cmd('python3', 'python3-pip', 'python3-venv')
     elif IS_MAC:
         return ['brew', 'install', 'python@3.13']
     return []
@@ -369,9 +394,9 @@ def get_visualcpp_install_cmd() -> list:
     return []  # No aplica en Linux/Mac
 
 
-def get_cuda_pytorch_install_cmd() -> list:
+def get_cuda_pytorch_install_cmd(pip: list | None = None) -> list:
     return [
-        *get_pip_cmd(), 'install',
+        *(pip or get_pip_cmd()), 'install',
         'torch==2.6.0', 'torchvision==0.21.0', 'torchaudio==2.6.0',
         '--index-url', 'https://download.pytorch.org/whl/cu118',
         '--quiet',

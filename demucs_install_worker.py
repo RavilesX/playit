@@ -17,9 +17,29 @@
 from base_worker import BaseInstallWorker
 from i18n import tr
 from platform_utils import (
-    get_pip_cmd, get_python_cmd, IS_MAC,
+    get_pip_cmd, get_python_cmd, IS_MAC, IS_LINUX, run_silent, get_apt_install_cmd,
     get_mac_venv_dir, get_mac_venv_python, get_mac_venv_create_cmd,
+    get_linux_venv_dir, get_linux_venv_python,
 )
+
+
+def linux_venv_steps() -> list[dict]:
+    """Pasos que dejan listo el venv propio de Linux (ver get_linux_venv_dir)."""
+    steps = []
+    # Mint/Ubuntu separan ensurepip en python3-venv; sin él el venv sale sin pip
+    if run_silent(['python3', '-c', 'import ensurepip'], timeout=15).returncode != 0:
+        steps.append({
+            'cmd': get_apt_install_cmd('python3-venv'),
+            'error_msg': tr('Error instalando Python'),
+            'timeout': 300,
+        })
+    # Se repite sin problema sobre un venv existente y repara uno a medias
+    steps.append({
+        'cmd': ['python3', '-m', 'venv', str(get_linux_venv_dir())],
+        'error_msg': tr('No se pudo crear el entorno Python para Demucs'),
+        'timeout': 120,
+    })
+    return steps
 
 
 class DemucsInstallWorker(BaseInstallWorker):
@@ -45,6 +65,11 @@ class DemucsInstallWorker(BaseInstallWorker):
                 })
             pip = [python, '-m', 'pip']
             demucs_pkgs = ['torch', 'torchaudio', 'demucs']
+        elif IS_LINUX:
+            commands += linux_venv_steps()
+            python = str(get_linux_venv_python())
+            pip = [python, '-m', 'pip']
+            demucs_pkgs = ['demucs']
         else:
             python = get_python_cmd()
             pip = get_pip_cmd()
@@ -56,7 +81,8 @@ class DemucsInstallWorker(BaseInstallWorker):
                 # (antes llegaba vía openunmix); sin él falla al cargar el modelo.
                 'cmd': [*pip, 'install', *demucs_pkgs, 'numpy'],
                 'error_msg': tr('Error instalando Demucs'),
-                'timeout': 600,
+                # En Linux torch arrastra las librerías NVIDIA (varios GB)
+                'timeout': 3600 if IS_LINUX else 600,
             },
             {
                 'cmd': [python, '-m', 'demucs', '--help'],

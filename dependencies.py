@@ -246,6 +246,7 @@ class DependencyManager(QObject):
             worker_factory=CudaInstallWorker,
             success_msg=N_("PyTorch con CUDA se instaló correctamente."),
             progress_attr='cuda_install_in_progress',
+            after=self.check_demucs,
         )
 
     # yt-dlp deshabilitado: descargas inconsistentes

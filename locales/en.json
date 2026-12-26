@@ -256,6 +256,7 @@
   "No se pudo cargar: {error}": "Could not load: {error}",
   "No se pudo conectar con GitHub para buscar actualizaciones.\nRevisa tu conexión a internet.": "Could not connect to GitHub to check for updates.\nCheck your internet connection.",
   "No se pudo corregir la canción:\n{error}": "Could not fix the song:\n{error}",
+  "No se pudo crear el entorno Python para Demucs": "Could not create the Python environment for Demucs",
   "No se pudo crear el entorno Python nativo (arm64) para Demucs": "Could not create the native (arm64) Python environment for Demucs",
   "No se pudo ejecutar demucs después de la instalación": "Could not run demucs after installation",
   "No se pudo guardar: {error}": "Could not save: {error}",

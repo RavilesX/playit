@@ -6,7 +6,7 @@
 
 **Reproductor de audio con separación de pistas integrada · Audio player with built-in stem separation**
 
-[![Versión](https://img.shields.io/badge/versión-2.7.3-blueviolet)](https://github.com/RavilesX/playit/releases/latest)
+[![Versión](https://img.shields.io/badge/versión-2.7.4-blueviolet)](https://github.com/RavilesX/playit/releases/latest)
 [![Licencia](https://img.shields.io/badge/licencia-GPL--3.0-blue)](LICENSE)
 [![Plataformas](https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux%20%7C%20macOS-informational)](#sistemas-soportados)
 
@@ -179,7 +179,7 @@ La app las detecta y ofrece instalarlas desde **Opciones → Dependencias**:
 |---|---|---|
 | Python 3.10+ | Demucs | |
 | FFmpeg | Decodificar/convertir audio | |
-| Demucs (+ PyTorch) | Separación de pistas | En Apple Silicon se instala en un entorno nativo con MPS automáticamente |
+| Demucs (+ PyTorch) | Separación de pistas | En Linux y Apple Silicon se instala en un entorno propio (en Mac, nativo con MPS) automáticamente |
 | CUDA (PyTorch) | Aceleración NVIDIA | Opcional; requiere GPU NVIDIA |
 | Visual C++ Redistributable | Solo Windows | |
 
@@ -228,6 +228,8 @@ pyinstaller PlayIt.spec     # genera el ejecutable (PlayIt.app en macOS)
 ```
 
 ## Versión actual
+
+**v2.7.4** — **Linux: instalar Demucs y CUDA desde la app vuelve a funcionar**: en distribuciones recientes (Mint 22, Ubuntu 24.04) la instalación fallaba porque el sistema no permite `pip install` sobre su Python. Ahora PlayIt instala en un entorno propio (`~/.local/share/PlayIt/demucs_env`) y pide la contraseña en una ventana cuando necesita instalar paquetes del sistema.
 
 **v2.7.3** — **Linux: el binario vuelve a abrir**: el de v2.7.2 exigía glibc 2.43 y no arrancaba en distribuciones anteriores (Ubuntu 24.04, Mint 22).
 
@@ -410,7 +412,7 @@ The app detects them and offers to install them from **Opciones → Dependencias
 |---|---|---|
 | Python 3.10+ | Demucs | |
 | FFmpeg | Audio decoding/conversion | |
-| Demucs (+ PyTorch) | Stem separation | On Apple Silicon it installs into a native venv with MPS automatically |
+| Demucs (+ PyTorch) | Stem separation | On Linux and Apple Silicon it installs into its own venv (native with MPS on Mac) automatically |
 | CUDA (PyTorch) | NVIDIA acceleration | Optional; requires an NVIDIA GPU |
 | Visual C++ Redistributable | Windows only | |
 
@@ -459,6 +461,8 @@ pyinstaller PlayIt.spec     # builds the executable (PlayIt.app on macOS)
 ```
 
 ## Current version
+
+**v2.7.4** — **Linux: installing Demucs and CUDA from the app works again**: on recent distributions (Mint 22, Ubuntu 24.04) installation failed because the system does not allow `pip install` on its Python. PlayIt now installs into its own environment (`~/.local/share/PlayIt/demucs_env`) and asks for your password in a window when it needs to install system packages.
 
 **v2.7.3** — **Linux: the binary opens again**: the v2.7.2 one required glibc 2.43 and did not start on older distributions (Ubuntu 24.04, Mint 22).
 

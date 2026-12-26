@@ -110,3 +110,33 @@ def test_instalacion_fallida_termina_el_hilo(deps, boxes, qtbot, monkeypatch):
 
     qtbot.waitUntil(terminado, timeout=3000)
     assert not deps.demucs_available
+
+
+def test_linux_instala_en_venv_sin_sudo(monkeypatch, tmp_path):
+    """PEP 668 rechaza pip sobre el Python del sistema, y sudo no puede pedir
+    la contraseña sin terminal."""
+    import cuda_worker
+    import demucs_install_worker
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(platform_utils, "IS_LINUX", True)
+    monkeypatch.setattr(platform_utils, "IS_WINDOWS", False)
+    monkeypatch.setattr(platform_utils, "IS_MAC", False)
+    for mod in (demucs_install_worker, cuda_worker):
+        monkeypatch.setattr(mod, "IS_LINUX", True)
+    monkeypatch.setattr(demucs_install_worker, "IS_MAC", False)
+    monkeypatch.setattr(demucs_install_worker, "run_silent",
+                        lambda *a, **k: SimpleNamespace(returncode=1))  # sin ensurepip
+    monkeypatch.setattr(platform_utils.shutil, "which", lambda _: "/usr/bin/pkexec")
+    venv_python = str(platform_utils.get_linux_venv_python())
+
+    for worker in (demucs_install_worker.DemucsInstallWorker(), cuda_worker.CudaInstallWorker()):
+        cmds = [step["cmd"] for step in worker.get_commands()]
+        assert cmds[0][:2] == ["pkexec", "apt-get"]
+        assert cmds[1][:3] == ["python3", "-m", "venv"]
+        assert all(c[0] == venv_python for c in cmds[2:])
+
+    # el venv solo manda cuando ya tiene demucs
+    assert platform_utils.get_python_cmd() != venv_python
+    (tmp_path / "PlayIt/demucs_env/lib/python3.12/site-packages/demucs").mkdir(parents=True)
+    assert platform_utils.get_python_cmd() == venv_python
