@@ -127,6 +127,7 @@ class CustomDial(QDial):
         # clic (deshabilitada de verdad, Qt no le entregaría ningún clic)
         self._inactive = False
         self._value_before_press = None
+        self._double_click_held = False  # del doble clic hasta soltar el botón
         self.value_point_size = 16  # número del centro; los diales chicos lo bajan
         self._value_timer = QTimer(self)
         self._value_timer.setSingleShot(True)
@@ -163,6 +164,7 @@ class CustomDial(QDial):
         if self._inactive:
             event.ignore()
             return
+        self._double_click_held = False
         self._value_before_press = self.value()
         super().mousePressEvent(event)
 
@@ -171,6 +173,7 @@ class CustomDial(QDial):
         if self._value_before_press is not None and not self._inactive:
             self.setValue(self._value_before_press)
         self._value_before_press = None
+        self._double_click_held = True
         self.doubleClicked.emit()
         event.accept()
 
@@ -178,7 +181,23 @@ class CustomDial(QDial):
         if self._inactive:
             event.ignore()
             return
+        if self._double_click_held:
+            event.accept()
+            return
         super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        # QDial vuelve a fijar el valor bajo el cursor al soltar: movería el
+        # volumen tras un doble clic o con la perilla inactiva
+        if self._double_click_held:
+            self._double_click_held = False
+            event.accept()
+            return
+        if self._inactive:
+            self.setSliderDown(False)  # por si se apagó a media arrastrada
+            event.ignore()
+            return
+        super().mouseReleaseEvent(event)
 
     def wheelEvent(self, event):
         if self._inactive:

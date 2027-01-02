@@ -563,6 +563,11 @@ class AudioPlayer(QMainWindow):
         self._connect_playlist_events()
         self._connect_dock_events()
         self._connect_lazy_loading_signals()
+        # Atajos y no keyPressEvent: la lista, las letras, la barra y los botones
+        # se quedan con las flechas y la ventana nunca las recibía
+        for key, delta in ((Qt.Key.Key_Left, -5000), (Qt.Key.Key_Right, 5000)):
+            QShortcut(QKeySequence(key), self).activated.connect(
+                lambda d=delta: self._seek_relative(d))
 
     def _connect_playback_controls(self):
         self.play_btn.clicked.connect(self.toggle_play_pause)
@@ -994,15 +999,14 @@ class AudioPlayer(QMainWindow):
         painter.setBrush(QColor(0, 0, 0, 50))
         painter.drawRoundedRect(self.rect(), 8, 8)
 
+    def _seek_relative(self, delta_ms: int):
+        # La barra deshabilitada es "Detenido": no hay nada que saltar
+        if self.progress_song.isEnabled():
+            self.seek_to(self.progress_song.value() + delta_ms)
+
     def keyPressEvent(self, event):
         key = event.key()
-        if key == Qt.Key.Key_Right:
-            new_val = min(self.progress_song.value() + 5000, self.progress_song.maximum())
-            self.seek_to(new_val)
-        elif key == Qt.Key.Key_Left:
-            new_val = max(self.progress_song.value() - 5000, 0)
-            self.seek_to(new_val)
-        elif key == Qt.Key.Key_Delete:
+        if key == Qt.Key.Key_Delete:
             self.remove_selected()
         elif key == Qt.Key.Key_F2:
             self._correct_selected()
@@ -1302,6 +1306,10 @@ class AudioPlayer(QMainWindow):
         ):
             sc = QShortcut(QKeySequence(seq), self.lyrics_container)
             sc.activated.connect(action.trigger)
+            self._fs_shortcuts.append(sc)
+        for key, delta in ((Qt.Key.Key_Left, -5000), (Qt.Key.Key_Right, 5000)):
+            sc = QShortcut(QKeySequence(key), self.lyrics_container)
+            sc.activated.connect(lambda d=delta: self._seek_relative(d))
             self._fs_shortcuts.append(sc)
         # V: cicla el estilo del visualizador circular en vivo.
         sc = QShortcut(QKeySequence("V"), self.lyrics_container)
